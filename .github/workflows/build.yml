@@ -15,11 +15,10 @@ jobs:
       NO_COLOR: 1
 
     steps:
-      - - name: Checkout sources
-          uses: actions/checkout@v6
-          with:
+      - name: Checkout sources
+        uses: actions/checkout@v6
+        with:
           fetch-depth: 0
-
       - name: Extract Minecraft version
         id: versions
         shell: bash
