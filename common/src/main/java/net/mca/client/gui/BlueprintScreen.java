@@ -5,6 +5,11 @@ import net.mca.client.gui.widget.TooltipButtonWidget;
 import net.mca.client.gui.widget.WidgetUtils;
 import net.mca.cobalt.network.NetworkHandler;
 import net.mca.network.c2s.GetVillageRequest;
+import net.mca.politics.Official;
+import net.mca.politics.Party;
+import net.mca.politics.PartyTally;
+import net.mca.politics.ResidentPolitics;
+import net.mca.politics.VillagePolitics;
 import net.mca.network.c2s.RenameVillageMessage;
 import net.mca.network.c2s.ReportBuildingMessage;
 import net.mca.network.c2s.SaveVillageMessage;
@@ -57,6 +62,20 @@ public class BlueprintScreen extends ExtendedScreen {
 
     private int mouseX;
     private int mouseY;
+
+    // partisan lean overlay and the area the player has drawn on the map
+    private static final int MAP_SIZE = 75;
+    private boolean showLean = false;
+    private boolean selecting = false;
+    private boolean hasSelection = false;
+    private int selX0;
+    private int selZ0;
+    private int selX1;
+    private int selZ1;
+    private float mapScale = 1.0f;
+    private int mapCenterX;
+    private int mapCenterZ;
+    private int mapScreenY;
 
     private Map<Rank, List<Task>> tasks;
 
@@ -134,7 +153,7 @@ public class BlueprintScreen extends ExtendedScreen {
         int bx = width / 2 - 180;
         int by = height / 2 - 56;
         if (!page.equals("rename") && (!page.equals("empty") && !page.equals("waiting"))) {
-            for (String p : new String[]{"map", "rank", "catalog", "villagers", "rules", "refresh"}) {
+            for (String p : new String[]{"map", "rank", "catalog", "villagers", "politics", "rules", "refresh"}) {
                 ButtonWidget widget = new ButtonWidget(bx, by, 80, 20, Text.translatable("gui.blueprint." + p), b -> setPage(p));
                 addDrawableChild(widget);
                 if (page.equals(p)) {
@@ -227,6 +246,21 @@ public class BlueprintScreen extends ExtendedScreen {
                 if (!page.equals("advanced")) {
                     addDrawableChild(new ButtonWidget(bx, by, 96, 20, Text.translatable("gui.blueprint.advanced"), b -> {
                         setPage("advanced");
+                    }));
+                }
+                by += 22;
+
+                //partisan lean overlay
+                if (page.equals("map")) {
+                    MutableText leanText = Text.translatable("gui.blueprint.lean");
+                    if (showLean) {
+                        leanText.formatted(Formatting.GREEN);
+                    }
+                    addDrawableChild(new TooltipButtonWidget(bx, by, 96, 20, leanText, Text.translatable("gui.blueprint.lean.tooltip"), b -> {
+                        showLean = !showLean;
+                        selecting = false;
+                        hasSelection = false;
+                        setPage("map");
                     }));
                 }
 
@@ -329,6 +363,7 @@ public class BlueprintScreen extends ExtendedScreen {
                 renderStats(context);
                 renderName(context);
                 renderMap(context);
+                renderLeanSummary(context);
             }
             case "advanced" -> {
                 renderName(context);
@@ -340,6 +375,7 @@ public class BlueprintScreen extends ExtendedScreen {
             }
             case "catalog" -> renderCatalog(context);
             case "villagers" -> renderVillagers(context);
+            case "politics" -> renderPolitics(context);
             case "rules" -> renderRules(context);
         }
 
@@ -388,6 +424,10 @@ public class BlueprintScreen extends ExtendedScreen {
 
         //center and scale the map
         float sc = Math.min((float) mapSize / (village.getBox().getMaxBlockCount() + 3) * 2, 2.0f);
+        mapScale = sc;
+        mapCenterX = village.getCenter().getX();
+        mapCenterZ = village.getCenter().getZ();
+        mapScreenY = y;
         int mouseLocalX = (int) ((mouseX - width / 2.0) / sc + village.getCenter().getX());
         int mouseLocalY = (int) ((mouseY - y) / sc + village.getCenter().getZ());
         matrices.translate(width / 2.0, y, 0);
@@ -409,6 +449,12 @@ public class BlueprintScreen extends ExtendedScreen {
             BuildingType bt = building.getBuildingType();
             if (bt.isIcon()) {
                 BlockPos c = building.getCenter();
+                if (showLean) {
+                    PartyTally tally = village.tallyBuilding(building);
+                    if (tally.total() > 0) {
+                        context.fill(c.getX() - 5, c.getZ() - 5, c.getX() + 5, c.getZ() + 5, tally.getColor(0xc0));
+                    }
+                }
                 drawBuildingIcon(context, ICON_TEXTURES, c.getX(), c.getZ(), bt.iconU(), bt.iconV());
 
                 //tooltip
@@ -419,7 +465,18 @@ public class BlueprintScreen extends ExtendedScreen {
             } else {
                 BlockPos p0 = building.getPos0();
                 BlockPos p1 = building.getPos1();
-                WidgetUtils.drawRectangle(context, p0.getX(), p0.getZ(), p1.getX(), p1.getZ(), bt.getColor());
+                int buildingColor = bt.getColor();
+                if (showLean) {
+                    PartyTally tally = village.tallyBuilding(building);
+                    if (tally.total() > 0) {
+                        context.fill(p0.getX(), p0.getZ(), p1.getX(), p1.getZ(), tally.getColor(0xb0));
+                        buildingColor = tally.getColor(0xff);
+                    } else {
+                        // buildings nobody lives in fade into the background
+                        buildingColor = (buildingColor & 0x00ffffff) | 0x60000000;
+                    }
+                }
+                WidgetUtils.drawRectangle(context, p0.getX(), p0.getZ(), p1.getX(), p1.getZ(), buildingColor);
 
                 //icon
                 if (bt.visible()) {
@@ -433,6 +490,16 @@ public class BlueprintScreen extends ExtendedScreen {
                     hoverBuildings.add(building);
                 }
             }
+        }
+
+        //the area the player has drawn
+        if (showLean && hasSelection) {
+            int minX = Math.min(selX0, selX1);
+            int maxX = Math.max(selX0, selX1);
+            int minZ = Math.min(selZ0, selZ1);
+            int maxZ = Math.max(selZ0, selZ1);
+            context.fill(minX, minZ, maxX, maxZ, 0x30ffffff);
+            WidgetUtils.drawRectangle(context, minX, minZ, maxX, maxZ, 0xffffffff);
         }
 
         matrices.pop();
@@ -470,6 +537,12 @@ public class BlueprintScreen extends ExtendedScreen {
         //residents
         for (String name : village.getResidents(hoverBuilding.getId())) {
             lines.add(Text.literal(name));
+        }
+
+        //party mix of the residents
+        PartyTally mix = village.tallyBuilding(hoverBuilding);
+        if (mix.total() > 0) {
+            lines.add(Text.translatable("gui.blueprint.lean.counts", mix.democrats, mix.republicans, mix.independents).styled(st -> st.withColor(mix.getColor(0) & 0xffffff)));
         }
 
         //present blocks
@@ -553,6 +626,10 @@ public class BlueprintScreen extends ExtendedScreen {
                 int y = height / 2 - 51 + i * 11;
                 boolean hover = isMouseWithin(width / 2 - 50, y - 1, 100, 11);
                 context.drawCenteredTextWithShadow(textRenderer, Text.literal(villager.get(index).getValue()), width / 2, y, hover ? 0xFFD7D784 : 0xFFFFFFFF);
+                ResidentPolitics rp = village.getResidentPolitics().get(villager.get(index).getKey());
+                if (rp != null) {
+                    context.fill(width / 2 - 58, y, width / 2 - 52, y + 8, rp.party().getColor());
+                }
                 if (hover) {
                     selectedVillager = villager.get(index).getKey();
                 }
@@ -617,7 +694,188 @@ public class BlueprintScreen extends ExtendedScreen {
             client.setScreen(new FamilyTreeScreen(selectedVillager));
         }
 
+        // start drawing an area on the map
+        if (page.equals("map") && showLean && button == 0 && isInsideMap(mouseX, mouseY)) {
+            selecting = true;
+            hasSelection = true;
+            selX0 = toWorldX(mouseX);
+            selZ0 = toWorldZ(mouseY);
+            selX1 = selX0;
+            selZ1 = selZ0;
+            return true;
+        }
+
         return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+        if (selecting && button == 0) {
+            selX1 = toWorldX(mouseX);
+            selZ1 = toWorldZ(mouseY);
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (selecting && button == 0) {
+            selecting = false;
+            // a plain click clears the selection
+            if (Math.abs(selX1 - selX0) < 2 && Math.abs(selZ1 - selZ0) < 2) {
+                hasSelection = false;
+            }
+            return true;
+        }
+        return super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    private boolean isInsideMap(double mx, double my) {
+        int cy = height / 2 + 8;
+        return mx >= width / 2.0 - MAP_SIZE && mx <= width / 2.0 + MAP_SIZE && my >= cy - MAP_SIZE && my <= cy + MAP_SIZE;
+    }
+
+    private int toWorldX(double mx) {
+        double clamped = Math.max(width / 2.0 - MAP_SIZE, Math.min(width / 2.0 + MAP_SIZE, mx));
+        return (int) Math.floor((clamped - width / 2.0) / mapScale + mapCenterX);
+    }
+
+    private int toWorldZ(double my) {
+        double clamped = Math.max(mapScreenY - MAP_SIZE, Math.min(mapScreenY + MAP_SIZE, my));
+        return (int) Math.floor((clamped - mapScreenY) / mapScale + mapCenterZ);
+    }
+
+    private Text describeLean(PartyTally tally) {
+        if (tally.total() == 0) {
+            return Text.translatable("gui.blueprint.lean.empty");
+        }
+        int percent = Math.round(Math.abs(tally.getLean()) * 100.0f);
+        if (percent == 0) {
+            return Text.translatable("gui.blueprint.lean.even");
+        }
+        return Text.translatable(tally.getLean() > 0 ? "gui.blueprint.lean.democrat" : "gui.blueprint.lean.republican", percent);
+    }
+
+    /**
+     * A bar split into Democrat, Independent and Republican shares.
+     */
+    private void drawPartyBar(DrawContext context, PartyTally tally, int x, int y, int w, int h) {
+        context.fill(x - 1, y - 1, x + w + 1, y + h + 1, 0xff202020);
+        int total = tally.total();
+        if (total == 0) {
+            context.fill(x, y, x + w, y + h, 0xff505050);
+            return;
+        }
+        int d = Math.round(w * tally.democrats / (float) total);
+        int r = Math.round(w * tally.republicans / (float) total);
+        context.fill(x, y, x + d, y + h, Party.DEMOCRAT.getColor());
+        context.fill(x + d, y, x + w - r, y + h, Party.INDEPENDENT.getColor());
+        context.fill(x + w - r, y, x + w, y + h, Party.REPUBLICAN.getColor());
+    }
+
+    /**
+     * Below the map: the lean of the drawn area, or of the whole village if nothing is selected.
+     */
+    private void renderLeanSummary(DrawContext context) {
+        if (!showLean) {
+            return;
+        }
+
+        int y = height / 2 + 8 + MAP_SIZE + 4;
+        PartyTally tally;
+        Text title;
+        if (hasSelection) {
+            tally = village.tallyArea(selX0, selZ0, selX1, selZ1);
+            title = Text.translatable("gui.blueprint.lean.selection");
+        } else {
+            tally = village.tallyAll();
+            title = Text.literal(village.getName());
+        }
+
+        context.drawCenteredTextWithShadow(textRenderer, Text.empty().append(title).append(": ").append(describeLean(tally)), width / 2, y, tally.getColor(0xff));
+        if (tally.total() > 0) {
+            context.drawCenteredTextWithShadow(textRenderer,
+                    Text.translatable("gui.blueprint.lean.counts", tally.democrats, tally.republicans, tally.independents).formatted(Formatting.GRAY),
+                    width / 2, y + 10, 0xffffffff);
+        }
+        drawPartyBar(context, tally, width / 2 - MAP_SIZE, y + 21, MAP_SIZE * 2, 4);
+    }
+
+    private Text officialText(Official official) {
+        return Text.literal(official.name()).append(" (").append(Text.translatable(official.party().getTranslationKey())).append(")");
+    }
+
+    private void renderPolitics(DrawContext context) {
+        final MatrixStack matrices = context.getMatrices();
+        VillagePolitics politics = village.getPolitics();
+
+        //title
+        matrices.push();
+        matrices.scale(2.0f, 2.0f, 2.0f);
+        context.drawCenteredTextWithShadow(textRenderer, Text.translatable("gui.blueprint.politics"), width / 4, height / 4 - 52, 0xffffffff);
+        matrices.pop();
+
+        int x = width / 2 - 70;
+        int y = height / 2 - 70;
+        int line = 11;
+
+        //village
+        PartyTally villageTally = village.tallyAll();
+        context.drawTextWithShadow(textRenderer, Text.translatable("gui.politics.village", village.getName()), x, y, 0xffffffff);
+        y += line;
+        context.drawTextWithShadow(textRenderer, describeLean(villageTally), x, y, villageTally.getColor(0xff));
+        y += line;
+        drawPartyBar(context, villageTally, x, y, 140, 4);
+        y += line + 2;
+
+        //mayor or supervisor
+        Text office = Text.translatable(politics.localOffice.getTranslationKey());
+        if (politics.local != null) {
+            context.drawTextWithShadow(textRenderer, Text.translatable("gui.politics.local", office, politics.local.name(), Text.translatable(politics.local.party().getTranslationKey())), x, y, politics.local.party().getColor());
+        } else {
+            context.drawTextWithShadow(textRenderer, Text.translatable("gui.politics.vacant", office).formatted(Formatting.GRAY), x, y, 0xffffffff);
+        }
+        y += line + 4;
+
+        //state
+        if (!politics.hasState()) {
+            for (Text t : FlowingText.wrap(Text.translatable("gui.politics.nostate").formatted(Formatting.GRAY, Formatting.ITALIC), 150)) {
+                context.drawTextWithShadow(textRenderer, t, x, y, 0xffffffff);
+                y += 10;
+            }
+            return;
+        }
+
+        context.drawTextWithShadow(textRenderer, Text.translatable("gui.politics.state", politics.stateName), x, y, 0xffffffff);
+        y += line;
+        context.drawTextWithShadow(textRenderer, describeLean(politics.statePopulation), x, y, politics.statePopulation.getColor(0xff));
+        y += line;
+        drawPartyBar(context, politics.statePopulation, x, y, 140, 4);
+        y += line + 2;
+
+        if (politics.governor != null) {
+            context.drawTextWithShadow(textRenderer, Text.translatable("gui.politics.governor", politics.governor.name(), Text.translatable(politics.governor.party().getTranslationKey())), x, y, politics.governor.party().getColor());
+            y += line;
+        }
+        for (Official senator : politics.senators) {
+            context.drawTextWithShadow(textRenderer, Text.translatable("politics.office.senator").append(": ").append(officialText(senator)), x, y, senator.party().getColor());
+            y += line;
+        }
+        if (politics.representative != null) {
+            context.drawTextWithShadow(textRenderer, Text.translatable("gui.politics.representative", politics.district + 1, politics.representative.name(), Text.translatable(politics.representative.party().getTranslationKey())), x, y, politics.representative.party().getColor());
+            y += line;
+        }
+
+        //seats
+        y += 3;
+        if (politics.senateSeats.total() > 0) {
+            context.drawTextWithShadow(textRenderer, Text.translatable("gui.politics.congress.senate", politics.senateSeats.democrats, politics.senateSeats.republicans, politics.senateSeats.independents).formatted(Formatting.GRAY), x, y, 0xffffffff);
+            y += line;
+        }
+        if (politics.houseSeats.total() > 0) {
+            context.drawTextWithShadow(textRenderer, Text.translatable("gui.politics.congress.house", politics.houseSeats.democrats, politics.houseSeats.republicans, politics.houseSeats.independents).formatted(Formatting.GRAY), x, y, 0xffffffff);
+        }
     }
 
     protected boolean isMouseWithin(int x, int y, int w, int h) {

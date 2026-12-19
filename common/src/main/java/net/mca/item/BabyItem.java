@@ -77,6 +77,11 @@ public class BabyItem extends Item {
         // Inherit traits
         child.getTraits().inherit(motherVillager.getTraits(), seed);
         child.getTraits().inherit(fatherVillager.getTraits(), seed);
+        child.getPolitics().inherit(
+                motherVillager instanceof VillagerEntityMCA m ? m.getPolitics() : null,
+                fatherVillager instanceof VillagerEntityMCA f ? f.getPolitics() : null,
+                child.getRandom()
+        );
 
         // Save child for later
         NbtCompound compound = new NbtCompound();

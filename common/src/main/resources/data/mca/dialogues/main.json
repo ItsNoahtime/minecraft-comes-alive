@@ -111,6 +111,16 @@
       ]
     },
     {
+      "name": "politics",
+      "results": [
+        {
+          "actions": {
+            "command": "politics"
+          }
+        }
+      ]
+    },
+    {
       "name": "chat",
       "results": [
         {

@@ -6,6 +6,9 @@ import net.mca.*;
 import net.mca.advancement.criterion.CriterionMCA;
 import net.mca.cobalt.network.NetworkHandler;
 import net.mca.entity.ai.*;
+import net.mca.politics.Party;
+import net.mca.politics.PoliticsManager;
+import net.mca.politics.VillagerPolitics;
 import net.mca.entity.ai.brain.VillagerBrain;
 import net.mca.entity.ai.brain.VillagerTasksMCA;
 import net.mca.entity.ai.pathfinder.VillagerNavigation;
@@ -113,6 +116,7 @@ public class VillagerEntityMCA extends VillagerEntity implements VillagerLike<Vi
     private final LongTermMemory longTermMemory = new LongTermMemory(this);
     private final Genetics genetics = new Genetics(this);
     private final Traits traits = new Traits(this);
+    private final VillagerPolitics politics = new VillagerPolitics(this);
     private final Residency residency = new Residency(this);
     private final BreedableRelationship relations = new BreedableRelationship(this);
     private final VillagerCommandHandler interactions = new VillagerCommandHandler(this);
@@ -233,6 +237,10 @@ public class VillagerEntityMCA extends VillagerEntity implements VillagerLike<Vi
     @Override
     public VillagerBrain<?> getVillagerBrain() {
         return mcaBrain;
+    }
+
+    public VillagerPolitics getPolitics() {
+        return politics;
     }
 
     public LongTermMemory getLongTermMemory() {
@@ -823,6 +831,8 @@ public class VillagerEntityMCA extends VillagerEntity implements VillagerLike<Vi
                 sendChatToAllAround("sirben");
             }
 
+            tickPolitics();
+
             //strengthen experienced villagers
             EntityAttributeInstance instance = this.getAttributes().getCustomInstance(EntityAttributes.GENERIC_MAX_HEALTH);
             if (instance != null) {
@@ -1354,6 +1364,7 @@ public class VillagerEntityMCA extends VillagerEntity implements VillagerLike<Vi
         getTypeDataManager().load(this, nbt);
         relations.readFromNbt(nbt);
         longTermMemory.readFromNbt(nbt);
+        politics.readFromNbt(nbt);
 
         playerModel = PlayerModel.VALUES[nbt.getInt("playerModel")];
 
@@ -1385,12 +1396,40 @@ public class VillagerEntityMCA extends VillagerEntity implements VillagerLike<Vi
         getTypeDataManager().save(this, nbt);
         relations.writeToNbt(nbt);
         longTermMemory.writeToNbt(nbt);
+        politics.writeToNbt(nbt);
         nbt.putInt("DespawnDelay", this.despawnDelay);
         nbt.putBoolean("InteractedWith", this.interactedWith);
         InventoryUtils.saveToNBT(inventory, nbt);
 
         if (interactedWith) {
             VillagerTrackerManager.update(this);
+        }
+    }
+
+    /**
+     * Gives the villager a party, keeps the village's records current and occasionally lets weakly committed
+     * villagers adopt the leaning of their neighbors.
+     */
+    private void tickPolitics() {
+        if (!Config.getInstance().enablePolitics || this.age % 100 != 7) {
+            return;
+        }
+
+        Optional<Village> home = residency.getHomeVillage();
+        if (!politics.hasParty()) {
+            politics.setParty(PoliticsManager.pickParty(random, home));
+            politics.setConviction(random.nextInt(101));
+            home.ifPresent(v -> v.updateResident(this));
+        } else if (this.age % 24000 == 7 && home.isPresent() && politics.getConviction() < 60
+                   && random.nextFloat() < Config.getInstance().politicsPartyDriftChance) {
+            Party leader = home.get().tallyAll().getLeader();
+            if (leader != Party.INDEPENDENT && leader != politics.getParty()) {
+                politics.setParty(leader);
+            }
+        }
+
+        if (this.age % 1200 == 7) {
+            home.ifPresent(v -> v.updateResident(this));
         }
     }
 

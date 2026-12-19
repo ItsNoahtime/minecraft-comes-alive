@@ -3,6 +3,7 @@ package net.mca.server.world.data;
 import net.mca.Config;
 import net.mca.MCA;
 import net.mca.advancement.criterion.CriterionMCA;
+import net.mca.politics.PoliticsManager;
 import net.mca.resources.BuildingTypes;
 import net.mca.resources.data.BuildingType;
 import net.mca.server.ReaperSpawner;
@@ -156,6 +157,8 @@ public class VillageManager extends PersistentState implements Iterable<Village>
         for (Village v : this) {
             v.tick(world, time);
         }
+
+        PoliticsManager.get(world).tick(this);
 
         //process a single building
         if (time % buildingCooldown == 0 && !buildingQueue.isEmpty()) {

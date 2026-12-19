@@ -254,6 +254,10 @@ public class VillagerCommandHandler extends EntityCommandHandler<VillagerEntityM
                     entity.sendChatMessage(player, "dialogue.location.forgot");
                 }
             }
+            case "politics" -> {
+                entity.getPolitics().talk(player);
+                return true;
+            }
             case "slap" -> player.damage(player.getWorld().getDamageSources().cramming(), 1.0f);
         }
 

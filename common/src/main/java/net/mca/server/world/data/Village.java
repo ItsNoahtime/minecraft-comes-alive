@@ -2,6 +2,11 @@ package net.mca.server.world.data;
 
 import net.mca.Config;
 import net.mca.entity.VillagerEntityMCA;
+import net.mca.entity.ai.relationship.AgeState;
+import net.mca.politics.Party;
+import net.mca.politics.PartyTally;
+import net.mca.politics.ResidentPolitics;
+import net.mca.politics.VillagePolitics;
 import net.mca.resources.API;
 import net.mca.resources.BuildingTypes;
 import net.mca.server.world.data.villageComponents.*;
@@ -47,6 +52,8 @@ public class Village implements Iterable<Building> {
 
     private Map<UUID, String> residentNames = new HashMap<>();
     private Map<UUID, Long> residentHomes = new HashMap<>();
+    private Map<UUID, ResidentPolitics> residentPolitics = new HashMap<>();
+    private VillagePolitics politics = new VillagePolitics();
 
     public long lastMoveIn;
     private final int id;
@@ -83,6 +90,10 @@ public class Village implements Iterable<Building> {
         residentNames = NbtHelper.toMap(v.getCompound("residentNames"), UUID::fromString, NbtElement::asString);
         residentHomes = NbtHelper.toMap(v.getCompound("residentHomes"), UUID::fromString, i -> ((NbtLong) i).longValue());
         unspentMood = v.getInt("unspentMood");
+        residentPolitics = NbtHelper.toMap(v.getCompound("residentPolitics"), UUID::fromString, i -> ResidentPolitics.load((NbtCompound) i));
+        if (v.contains("politics")) {
+            politics = new VillagePolitics(v.getCompound("politics"));
+        }
 
         if (v.contains("populationThresholdFloat")) {
             populationThreshold = v.getFloat("populationThresholdFloat");
@@ -429,6 +440,8 @@ public class Village implements Iterable<Building> {
         v.put("residentNames", NbtHelper.fromMap(new NbtCompound(), residentNames, Object::toString, NbtString::of));
         v.put("residentHomes", NbtHelper.fromMap(new NbtCompound(), residentHomes, Object::toString, NbtLong::of));
         v.putInt("unspentMood", unspentMood);
+        v.put("residentPolitics", NbtHelper.fromMap(new NbtCompound(), residentPolitics, Object::toString, ResidentPolitics::save));
+        v.put("politics", politics.save());
         v.putFloat("populationThresholdFloat", populationThreshold);
         v.putFloat("marriageThresholdFloat", marriageThreshold);
         v.put("buildings", NbtHelper.fromList(buildings.values(), Building::save));
@@ -448,6 +461,15 @@ public class Village implements Iterable<Building> {
 
     public void updateResident(VillagerEntityMCA e) {
         residentNames.put(e.getUuid(), e.getName().getString());
+
+        ResidentPolitics newPolitics = new ResidentPolitics(
+                e.getPolitics().getParty(),
+                e.getAgeState() == AgeState.ADULT,
+                e.getPolitics().getConviction()
+        );
+        if (!newPolitics.equals(residentPolitics.put(e.getUuid(), newPolitics)) && world != null) {
+            markDirty();
+        }
 
         Optional<GlobalPos> home = e.getResidency().getHome();
         if (home.isPresent()) {
@@ -472,8 +494,74 @@ public class Village implements Iterable<Building> {
     public void removeResident(UUID uuid) {
         residentNames.remove(uuid);
         residentHomes.remove(uuid);
+        residentPolitics.remove(uuid);
         cleanReputation();
         markDirty();
+    }
+
+    public VillagePolitics getPolitics() {
+        return politics;
+    }
+
+    public Map<UUID, ResidentPolitics> getResidentPolitics() {
+        return residentPolitics;
+    }
+
+    public Map<UUID, Long> getResidentHomes() {
+        return residentHomes;
+    }
+
+    /**
+     * Partisan make-up of everyone living in this village.
+     */
+    public PartyTally tallyAll() {
+        PartyTally tally = new PartyTally();
+        residentPolitics.values().forEach(r -> tally.add(r.party()));
+        return tally;
+    }
+
+    /**
+     * Partisan make-up of the residents living in a single building.
+     */
+    public PartyTally tallyBuilding(Building building) {
+        PartyTally tally = new PartyTally();
+        residentHomes.forEach((uuid, pos) -> {
+            ResidentPolitics rp = residentPolitics.get(uuid);
+            if (rp != null && building.containsPos(BlockPos.fromLong(pos))) {
+                tally.add(rp.party());
+            }
+        });
+        return tally;
+    }
+
+    /**
+     * Partisan make-up of everyone whose home lies in the (x,z) rectangle. Used by the map to evaluate drawn areas.
+     */
+    public PartyTally tallyArea(int x0, int z0, int x1, int z1) {
+        int minX = Math.min(x0, x1);
+        int maxX = Math.max(x0, x1);
+        int minZ = Math.min(z0, z1);
+        int maxZ = Math.max(z0, z1);
+        PartyTally tally = new PartyTally();
+        residentHomes.forEach((uuid, pos) -> {
+            ResidentPolitics rp = residentPolitics.get(uuid);
+            BlockPos home = BlockPos.fromLong(pos);
+            if (rp != null && home.getX() >= minX && home.getX() <= maxX && home.getZ() >= minZ && home.getZ() <= maxZ) {
+                tally.add(rp.party());
+            }
+        });
+        return tally;
+    }
+
+    public List<Party> getBuildingResidentParties(Building building) {
+        List<Party> parties = new LinkedList<>();
+        residentHomes.forEach((uuid, pos) -> {
+            ResidentPolitics rp = residentPolitics.get(uuid);
+            if (rp != null && building.containsPos(BlockPos.fromLong(pos))) {
+                parties.add(rp.party());
+            }
+        });
+        return parties;
     }
 
     public VillageGuardsManager getVillageGuardsManager() {

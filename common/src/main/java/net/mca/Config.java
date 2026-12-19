@@ -141,6 +141,20 @@ public final class Config extends CommonConfig {
             "AZnzlk1XvdvUeBnXmlld"
     );
 
+    //politics
+    public boolean enablePolitics = true;
+    public boolean politicsAnnouncements = true;
+    // days between elections
+    public int politicsElectionIntervalDays = 14;
+    // villages closer than this (in blocks) can be part of the same state
+    public int politicsStateRadius = 700;
+    public int politicsMinVillagesPerState = 2;
+    public int politicsMinPopulation = 3;
+    // chance that a state uses supervisors instead of mayors
+    public float politicsSupervisorChance = 0.3f;
+    // daily chance that a villager with weak convictions adopts the party of their neighbors
+    public float politicsPartyDriftChance = 0.03f;
+
     //village behavior
     public float guardSpawnFraction = 0.175f;
     public float taxesFactor = 0.5f;
