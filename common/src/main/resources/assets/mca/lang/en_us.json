@@ -997,4 +997,6 @@
   "buildingType.office_space": "Office Space",
   "item.mca.business_stick": "Business Stick",
   "item.mca.business_stick.tooltip": "Rename in an anvil, then use on a registered building to designate it as a named commercial business."
+  ,"politics.event.news": "%1$s"
+  ,"politics.event.rally": "%1$s held a political rally in %4$s. Approximately %5$s residents gathered nearby."
 }

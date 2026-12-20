@@ -13,6 +13,8 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.Vec3i;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.PersistentState;
 
@@ -86,6 +88,7 @@ public class PoliticsManager extends PersistentState {
         for (Village village : active.values()) village.getPolitics().nextLocalElectionDay = day;
         electStates(active, day);
         electLocals(active, day);
+        refreshDistrictLeans(active);
         refreshCaches(active);
         implementStateLaws(active);
         implementLocalLaws(active);
@@ -148,6 +151,106 @@ public class PoliticsManager extends PersistentState {
         markDirty();
     }
 
+
+    /** Rebuilds each district's partisan lean from its residents' current affiliations.
+     * Positive values lean Democratic; negative values lean Republican. Independent share is reported separately by callers. */
+    private void refreshDistrictLeans(Map<Integer, Village> active) {
+        for (PoliticalState state : states.values()) {
+            Map<Integer, PartyTally> totals = new HashMap<>();
+            for (int villageId : state.villageIds) {
+                Village village = active.get(villageId);
+                if (village == null) continue;
+                int district = state.villageDistricts.getOrDefault(villageId, -1);
+                if (district < 0) continue;
+                PartyTally tally = totals.computeIfAbsent(district, ignored -> new PartyTally());
+                PartyTally residents = village.tallyAll();
+                tally.democrats += residents.democrats;
+                tally.republicans += residents.republicans;
+                tally.independents += residents.independents;
+            }
+            for (int district = 0; district < state.getDistrictCount(); district++) {
+                PartyTally tally = totals.get(district);
+                if (tally == null || tally.total() == 0) { state.districtLeans.put(district, 0.0f); continue; }
+                float base = 100.0f * (tally.democrats - tally.republicans) / tally.total();
+                float momentum = state.rallyMomentum.getOrDefault(district, 0.0f);
+                state.districtLeans.put(district, Math.max(-100.0f, Math.min(100.0f, base + momentum)));
+            }
+            state.rallyMomentum.replaceAll((district, value) -> Math.abs(value) < 0.15f ? 0.0f : value * 0.985f);
+        }
+    }
+
+    /** Periodic political news. Events are deliberately abstract and non-graphic. */
+    private void processPoliticalEvents(Map<Integer, Village> active, long day) {
+        for (PoliticalState state : states.values()) {
+            if (state.nextPoliticalEventDay == 0) state.nextPoliticalEventDay = day + 3 + world.random.nextInt(5);
+            if (day < state.nextPoliticalEventDay) continue;
+            state.nextPoliticalEventDay = day + 3 + world.random.nextInt(6);
+            int roll = world.random.nextInt(100);
+            String event;
+            if (roll < 28) {
+                event = state.name + ": a public corruption allegation has become a political scandal.";
+                if (state.governor != null) state.officialApproval.compute(state.governor.id().toString(), (id, a) -> Math.max(5, (a == null ? 60 : a) - 12));
+                state.rallyMomentum.replaceAll((d, v) -> v - Math.signum(v) * 2.0f);
+            } else if (roll < 53) {
+                event = state.name + ": residents are reporting a rise in local crime; public safety is now a major issue.";
+                if (state.governor != null) state.officialApproval.compute(state.governor.id().toString(), (id, a) -> Math.max(5, (a == null ? 60 : a) - 6));
+            } else if (roll < 75) {
+                event = state.name + ": the governor has announced a statewide public rally, drawing residents from nearby communities.";
+                for (int district = 0; district < state.getDistrictCount(); district++) state.rallyMomentum.merge(district, 2.0f, Float::sum);
+                if (state.governor != null) state.officialApproval.compute(state.governor.id().toString(), (id, a) -> Math.min(100, (a == null ? 60 : a) + 4));
+            } else if (roll < 94) {
+                event = state.name + ": a major public-works controversy is dominating local news.";
+                if (state.governor != null) state.officialApproval.compute(state.governor.id().toString(), (id, a) -> Math.max(5, (a == null ? 60 : a) - 8));
+            } else if (state.governor != null) {
+                String name = state.governor.name();
+                // Abstract off-screen political killing: no method, weapon, or depiction is represented.
+                event = state.name + ": Governor " + name + " has died following a political security incident. A succession election is required.";
+                state.officialApproval.remove(state.governor.id().toString());
+                state.governor = null;
+                state.nextElectionDay = day;
+            } else {
+                event = state.name + ": an attempted attack on a public official has been reported; security is increased.";
+            }
+            state.recentPoliticalEvents.add(0, event);
+            while (state.recentPoliticalEvents.size() > 8) state.recentPoliticalEvents.remove(state.recentPoliticalEvents.size() - 1);
+            announceAll("politics.event.news", event);
+        }
+    }
+
+    /** Starts a rally for the elected local or state executive and sends loaded MCA residents toward the town center. */
+    public int holdRally(Village village) {
+        if (village == null) return 0;
+        VillagePolitics local = village.getPolitics();
+        Official speaker = local.local;
+        PoliticalState state = states.get(local.stateId);
+        if (speaker == null && state != null) speaker = state.governor;
+        if (speaker == null) return 0;
+        Vec3i center = village.getCenter();
+        BlockPos target = new BlockPos(center.getX(), center.getY(), center.getZ());
+        Box area = new Box(target).expand(64, 24, 64);
+        List<VillagerEntityMCA> crowd = world.getEntitiesByClass(VillagerEntityMCA.class, area, e -> true);
+        for (VillagerEntityMCA villager : crowd) {
+            if (villager.getUuid().equals(speaker.id())) continue;
+            villager.getNavigation().startMovingTo(target.getX() + world.random.nextInt(9) - 4, target.getY(), target.getZ() + world.random.nextInt(9) - 4, 1.0);
+        }
+        int district = local.district;
+        if (state != null && district >= 0) state.rallyMomentum.merge(district, speaker.party() == Party.DEMOCRAT ? 4.0f : speaker.party() == Party.REPUBLICAN ? -4.0f : 0.0f, Float::sum);
+        if (state != null) {
+            state.officialApproval.putIfAbsent(speaker.id().toString(), 60);
+            state.officialApproval.merge(speaker.id().toString(), 3, (a, b) -> Math.min(100, a + b));
+            state.recentPoliticalEvents.add(0, speaker.name() + " held a rally in " + village.getName() + ". Crowd: " + crowd.size() + " residents.");
+            while (state.recentPoliticalEvents.size() > 8) state.recentPoliticalEvents.remove(state.recentPoliticalEvents.size() - 1);
+        }
+        markDirty();
+        announceVillage(village, "politics.event.rally", speaker, village.getName(), crowd.size());
+        return crowd.size();
+    }
+
+    public Map<Integer, Float> getDistrictLeans(int stateId) {
+        PoliticalState state = states.get(stateId);
+        return state == null ? Collections.emptyMap() : new HashMap<>(state.districtLeans);
+    }
+
     // ------------------------------------------------------------------------------------------------------------
     // Ticking
     // ------------------------------------------------------------------------------------------------------------
@@ -172,10 +275,12 @@ public class PoliticsManager extends PersistentState {
         formStates(active);
         electStates(active, day);
         electLocals(active, day);
+        refreshDistrictLeans(active);
         refreshCaches(active);
         implementStateLaws(active);
         implementLocalLaws(active);
         refreshGridPartyControl();
+        processPoliticalEvents(active, day);
         markDirty();
     }
 
@@ -588,7 +693,8 @@ public class PoliticsManager extends PersistentState {
             Party choice;
             if (candidates.containsKey(own) && random.nextFloat() < loyalty) {
                 choice = own;
-            } else if (incumbent != null && candidates.containsKey(incumbent.party()) && random.nextFloat() < 0.15f) {
+            } else if (incumbent != null && candidates.containsKey(incumbent.party())
+                    && random.nextFloat() < (0.05f + 0.25f * getOfficialApproval(incumbent.id()) / 100.0f)) {
                 choice = incumbent.party();
             } else {
                 choice = running.get(random.nextInt(running.size()));
@@ -604,6 +710,14 @@ public class PoliticsManager extends PersistentState {
 
         Voter person = candidates.get(winner);
         return new Official(person.id(), person.name(), winner, office, Math.round(100.0f * best / totalVotes));
+    }
+
+    private int getOfficialApproval(UUID id) {
+        for (PoliticalState state : states.values()) {
+            Integer approval = state.officialApproval.get(id.toString());
+            if (approval != null) return Math.max(0, Math.min(100, approval));
+        }
+        return 60;
     }
 
     // ------------------------------------------------------------------------------------------------------------
@@ -631,10 +745,18 @@ public class PoliticsManager extends PersistentState {
 
         // tally per state
         Map<Integer, PartyTally> populations = new HashMap<>();
+        Map<Integer, Map<Integer, PartyTally>> districtPopulations = new HashMap<>();
         for (PoliticalState state : states.values()) {
             PartyTally tally = new PartyTally();
-            state.villageIds.stream().map(active::get).filter(Objects::nonNull).forEach(v -> tally.add(v.tallyAll()));
+            Map<Integer, PartyTally> byDistrict = new HashMap<>();
+            state.villageIds.stream().map(active::get).filter(Objects::nonNull).forEach(v -> {
+                PartyTally residents = v.tallyAll();
+                tally.add(residents);
+                int district = state.villageDistricts.getOrDefault(v.getId(), -1);
+                if (district >= 0) byDistrict.computeIfAbsent(district, ignored -> new PartyTally()).add(residents);
+            });
             populations.put(state.id, tally);
+            districtPopulations.put(state.id, byDistrict);
         }
 
         for (Village village : active.values()) {
@@ -652,6 +774,8 @@ public class PoliticsManager extends PersistentState {
                 p.district = state.villageDistricts.getOrDefault(village.getId(), -1);
                 p.representative = state.representatives.get(p.district);
                 p.statePopulation = populations.getOrDefault(state.id, new PartyTally());
+                p.districtPopulation = districtPopulations.getOrDefault(state.id, Collections.emptyMap()).getOrDefault(p.district, new PartyTally());
+                p.districtLean = state.districtLeans.getOrDefault(p.district, 0.0f);
             }
             p.senateSeats = senate;
             p.houseSeats = house;

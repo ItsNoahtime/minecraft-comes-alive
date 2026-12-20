@@ -516,8 +516,6 @@ public class BlueprintScreen extends ExtendedScreen {
                     if (district != null) {
                         context.fill(x0, z0, x1, z1, districtColors[Math.floorMod(district, districtColors.length)]);
                         // Draw borders only where a neighbouring cell belongs to another district.
-                        // Neighbouring cells may be unassigned. Keep their district IDs nullable
-                        // and treat an unassigned neighbour as an outer district boundary.
                         Integer north = getDistrictAt(cx, cz - 1);
                         Integer south = getDistrictAt(cx, cz + 1);
                         Integer west = getDistrictAt(cx - 1, cz);
@@ -1076,6 +1074,14 @@ public class BlueprintScreen extends ExtendedScreen {
         y += line;
         drawPartyBar(context, politics.statePopulation, x, y, 140, 4);
         y += line + 2;
+        if (politics.district >= 0) {
+            String districtLeanText = politics.districtLean > 0.5f ? "D+" + Math.round(politics.districtLean)
+                    : politics.districtLean < -0.5f ? "R+" + Math.round(-politics.districtLean) : "Even";
+            context.drawTextWithShadow(textRenderer, Text.literal("District " + (politics.district + 1) + " lean: " + districtLeanText), x, y, politics.districtPopulation.getColor(0xff));
+            y += line;
+            drawPartyBar(context, politics.districtPopulation, x, y, 140, 4);
+            y += line + 2;
+        }
 
         if (politics.governor != null) {
             context.drawTextWithShadow(textRenderer, Text.translatable("gui.politics.governor", politics.governor.name(), Text.translatable(politics.governor.party().getTranslationKey())), x, y, politics.governor.party().getColor());

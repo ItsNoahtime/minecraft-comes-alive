@@ -25,6 +25,8 @@ public class VillagePolitics {
     public Official representative = null;
     public int district = -1;
     public PartyTally statePopulation = new PartyTally();
+    public PartyTally districtPopulation = new PartyTally();
+    public float districtLean = 0.0f;
     public PartyTally senateSeats = new PartyTally();
     public PartyTally houseSeats = new PartyTally();
     public final java.util.Set<String> localLaws = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -55,6 +57,8 @@ public class VillagePolitics {
         }
         district = nbt.contains("district") ? nbt.getInt("district") : -1;
         statePopulation = loadTally(nbt.getCompound("statePopulation"));
+        districtPopulation = loadTally(nbt.getCompound("districtPopulation"));
+        districtLean = nbt.contains("districtLean") ? nbt.getFloat("districtLean") : 0.0f;
         senateSeats = loadTally(nbt.getCompound("senateSeats"));
         houseSeats = loadTally(nbt.getCompound("houseSeats"));
         NbtList laws = nbt.getList("localLaws", NbtElement.STRING_TYPE);
@@ -83,6 +87,8 @@ public class VillagePolitics {
         }
         nbt.putInt("district", district);
         nbt.put("statePopulation", saveTally(statePopulation));
+        nbt.put("districtPopulation", saveTally(districtPopulation));
+        nbt.putFloat("districtLean", districtLean);
         nbt.put("senateSeats", saveTally(senateSeats));
         nbt.put("houseSeats", saveTally(houseSeats));
         NbtList laws = new NbtList();

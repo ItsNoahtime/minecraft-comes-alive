@@ -29,6 +29,14 @@ public class PoliticalState {
     /** Enacted and pending laws are persisted with the state. */
     public final Set<String> activeLaws = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     public final Set<String> proposedLaws = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    /** Democratic-minus-Republican district lean, in percentage points. */
+    public final Map<Integer, Float> districtLeans = new HashMap<>();
+    /** Temporary campaign rally momentum, in percentage points, by district. */
+    public final Map<Integer, Float> rallyMomentum = new HashMap<>();
+    /** Approval ratings are retained for officials while they hold office. */
+    public final Map<String, Integer> officialApproval = new HashMap<>();
+    public final List<String> recentPoliticalEvents = new ArrayList<>();
+    public long nextPoliticalEventDay = 0;
     public long nextElectionDay = 0;
     /** State legislative districts are redrawn on a 28-day cycle. */
     public long nextRedistrictDay = 0;
@@ -43,6 +51,7 @@ public class PoliticalState {
         name = nbt.getString("name");
         localStyle = nbt.getInt("localStyle") == Office.SUPERVISOR.ordinal() ? Office.SUPERVISOR : Office.MAYOR;
         nextElectionDay = nbt.getLong("nextElectionDay");
+        nextPoliticalEventDay = nbt.contains("nextPoliticalEventDay") ? nbt.getLong("nextPoliticalEventDay") : 0;
         nextRedistrictDay = nbt.contains("nextRedistrictDay") ? nbt.getLong("nextRedistrictDay") : 0;
 
         for (int v : nbt.getIntArray("villages")) {
@@ -80,6 +89,14 @@ public class PoliticalState {
         for (int i = 0; i < laws.size(); i++) activeLaws.add(laws.getString(i));
         NbtList proposals = nbt.getList("proposedLaws", NbtElement.STRING_TYPE);
         for (int i = 0; i < proposals.size(); i++) proposedLaws.add(proposals.getString(i));
+        NbtCompound leans = nbt.getCompound("districtLeans");
+        for (String key : leans.getKeys()) { try { districtLeans.put(Integer.parseInt(key), leans.getFloat(key)); } catch (NumberFormatException ignored) {} }
+        NbtCompound momentum = nbt.getCompound("rallyMomentum");
+        for (String key : momentum.getKeys()) { try { rallyMomentum.put(Integer.parseInt(key), momentum.getFloat(key)); } catch (NumberFormatException ignored) {} }
+        NbtCompound approval = nbt.getCompound("officialApproval");
+        for (String key : approval.getKeys()) officialApproval.put(key, approval.getInt(key));
+        NbtList events = nbt.getList("recentPoliticalEvents", NbtElement.STRING_TYPE);
+        for (int i = 0; i < events.size(); i++) recentPoliticalEvents.add(events.getString(i));
 
         NbtList districts = nbt.getList("districts", NbtElement.COMPOUND_TYPE);
         for (int i = 0; i < districts.size(); i++) {
@@ -94,6 +111,7 @@ public class PoliticalState {
         nbt.putString("name", name);
         nbt.putInt("localStyle", localStyle.ordinal());
         nbt.putLong("nextElectionDay", nextElectionDay);
+        nbt.putLong("nextPoliticalEventDay", nextPoliticalEventDay);
         nbt.putLong("nextRedistrictDay", nextRedistrictDay);
         nbt.putIntArray("villages", villageIds);
         if (governor != null) {
@@ -136,6 +154,10 @@ public class PoliticalState {
         NbtList proposals = new NbtList();
         proposedLaws.forEach(law -> proposals.add(net.minecraft.nbt.NbtString.of(law)));
         nbt.put("proposedLaws", proposals);
+        NbtCompound leans = new NbtCompound(); districtLeans.forEach((k, v) -> leans.putFloat(Integer.toString(k), v)); nbt.put("districtLeans", leans);
+        NbtCompound momentum = new NbtCompound(); rallyMomentum.forEach((k, v) -> momentum.putFloat(Integer.toString(k), v)); nbt.put("rallyMomentum", momentum);
+        NbtCompound approval = new NbtCompound(); officialApproval.forEach(approval::putInt); nbt.put("officialApproval", approval);
+        NbtList events = new NbtList(); recentPoliticalEvents.forEach(e -> events.add(net.minecraft.nbt.NbtString.of(e))); nbt.put("recentPoliticalEvents", events);
 
         NbtList districts = new NbtList();
         villageDistricts.forEach((village, district) -> {

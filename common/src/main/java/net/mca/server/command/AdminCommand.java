@@ -64,6 +64,7 @@ public class AdminCommand {
                 .then(register("election", AdminCommand::runPoliticsElection))
                 .then(register("redistrict", AdminCommand::redistrictPolitics))
                 .then(register("officialsToTown", AdminCommand::bringOfficialsToTown))
+                .then(register("rally", AdminCommand::holdPoliticalRally))
                 .then(register("gridDistrict").then(CommandManager.argument("state", IntegerArgumentType.integer(1))
                         .then(CommandManager.argument("chunkX", IntegerArgumentType.integer())
                         .then(CommandManager.argument("chunkZ", IntegerArgumentType.integer())
@@ -87,6 +88,32 @@ public class AdminCommand {
     private static int redistrictPolitics(CommandContext<ServerCommandSource> ctx) {
         PoliticsManager.get(ctx.getSource().getWorld()).redistrictNow();
         success("Redistricted all formed states using the automatic population-based allocation.", ctx);
+        return 1;
+    }
+
+    private static int holdPoliticalRally(CommandContext<ServerCommandSource> ctx) {
+        ServerPlayerEntity player = ctx.getSource().getPlayer();
+        if (player == null) return 0;
+        Village nearest = null;
+        double nearestDistance = Double.MAX_VALUE;
+        for (Village village : VillageManager.get(ctx.getSource().getWorld())) {
+            if (!village.isVillage()) continue;
+            net.minecraft.util.math.Vec3i center = village.getCenter();
+            double dx = center.getX() - player.getX();
+            double dz = center.getZ() - player.getZ();
+            double distance = dx * dx + dz * dz;
+            if (distance < nearestDistance) { nearestDistance = distance; nearest = village; }
+        }
+        if (nearest == null || nearestDistance > 256.0 * 256.0) {
+            fail("No town found within 256 blocks. Stand near a registered town and try again.", ctx);
+            return 0;
+        }
+        int crowd = PoliticsManager.get(ctx.getSource().getWorld()).holdRally(nearest);
+        if (crowd == 0) {
+            fail("This town has no elected mayor or state governor available to hold a rally.", ctx);
+            return 0;
+        }
+        success("Rally held in " + nearest.getName() + ". " + crowd + " loaded residents were invited toward the town center; local partisan momentum and approval were updated.", ctx);
         return 1;
     }
 
@@ -456,6 +483,7 @@ public class AdminCommand {
         sendMessage(player, WHITE + " /mca-admin election " + GOLD + " - Run local and state elections immediately.");
         sendMessage(player, WHITE + " /mca-admin redistrict " + GOLD + " - Force the normal population-based redistricting algorithm.");
         sendMessage(player, WHITE + " /mca-admin officialsToTown " + GOLD + " - Bring loaded elected officials to your position.");
+        sendMessage(player, WHITE + " /mca-admin rally " + GOLD + " - Have the nearest town's mayor/governor hold a rally.");
         sendMessage(player, WHITE + " /mca-admin states " + GOLD + " - List state IDs, elected governors, and active law counts.");
         sendMessage(player, WHITE + " /mca-admin gridDistrict state chunkX chunkZ district " + GOLD + " - Assign a snapped 16x16 grid cell.");
         sendMessage(player, WHITE + " /mca-admin law list stateId " + GOLD + " - View laws; use propose/pass/repeal with a law name.");
