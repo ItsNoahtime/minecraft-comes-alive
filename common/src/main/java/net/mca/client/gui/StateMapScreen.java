@@ -237,6 +237,25 @@ public class StateMapScreen extends ExtendedScreen {
         return (countyLayer ? latest.owners : latest.countyOwners).getOrDefault(key, -1);
     }
 
+    /** Election-style tilt/lean/likely/solid shade, Democrat-positive. */
+    private int partisanColor(float lean) {
+        float margin = Math.abs(lean);
+        int neutral = 0x858585;
+        int target = lean >= 0 ? 0x1769E0 : 0xD83A3A;
+        if (margin >= 0.15f) return target;
+        if (margin >= 0.05f) return blendPartisan(neutral, target, 0.68f);
+        if (margin >= 0.01f) return blendPartisan(neutral, target, 0.42f);
+        if (margin >= 0.001f) return blendPartisan(neutral, target, 0.20f);
+        return neutral;
+    }
+
+    private int blendPartisan(int from, int to, float amount) {
+        int r = Math.round(((from >> 16) & 255) * (1 - amount) + ((to >> 16) & 255) * amount);
+        int g = Math.round(((from >> 8) & 255) * (1 - amount) + ((to >> 8) & 255) * amount);
+        int b = Math.round((from & 255) * (1 - amount) + (to & 255) * amount);
+        return (r << 16) | (g << 8) | b;
+    }
+
     /** Draws a 4x4 surface sample from the actual loaded Minecraft chunk using vanilla map colours. */
     private void drawTerrainChunk(DrawContext context, int chunkX, int chunkZ, int x0, int y0, int x1, int y1) {
         if (client == null || client.world == null) return;
@@ -341,11 +360,15 @@ public class StateMapScreen extends ExtendedScreen {
                 boolean explored = exploredCells[i][j];
                 int sampleX = StateMapData.chunkX(chunkKey);
                 int sampleZ = StateMapData.chunkZ(chunkKey);
-                if (explored && terrainEnabled) {
+                if (terrainEnabled) {
+                    // Prefer live vanilla map-colour sampling for every currently loaded chunk,
+                    // not only chunks previously visited by a player. Fall back to persisted
+                    // samples for unloaded chunks that have been explored before.
                     int[] savedTerrain = latest == null ? null : latest.terrainSamples.get(chunkKey);
-                    if (savedTerrain != null) drawTerrainSamples(context, savedTerrain, x0, y0, x1, y1);
-                    else if (loaded[i][j]) drawTerrainChunk(context, sampleX, sampleZ, x0, y0, x1, y1);
-                    else context.fill(x0, y0, x1, y1, 0xff30343a);
+                    if (loaded[i][j]) drawTerrainChunk(context, sampleX, sampleZ, x0, y0, x1, y1);
+                    else if (savedTerrain != null) drawTerrainSamples(context, savedTerrain, x0, y0, x1, y1);
+                    else if (explored) context.fill(x0, y0, x1, y1, 0xff30343a);
+                    else context.fill(x0, y0, x1, y1, 0xff111318);
                 } else if (explored) {
                     context.fill(x0, y0, x1, y1, 0xff34383d);
                 } else {
@@ -353,7 +376,7 @@ public class StateMapScreen extends ExtendedScreen {
                 }
                 if (info != null) {
                     context.fill(x0, y0, x1, y1, ((loaded[i][j] ? 0x78 : 0x48) << 24) | info.color);
-                    int leanColor = info.lean > 0.02f ? 0x1769E0 : info.lean < -0.02f ? 0xD83A3A : 0x858585;
+                    int leanColor = partisanColor(info.lean);
                     context.fill(x0, y0, x1, y1, 0x52000000 | leanColor);
                 }
                 if (cell >= 5 && loaded[i][j]) {

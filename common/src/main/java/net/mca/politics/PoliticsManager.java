@@ -176,7 +176,16 @@ public class PoliticsManager extends PersistentState {
                             + previous.charAt(0) + previous.substring(1).toLowerCase(Locale.ROOT) + " to "
                             + party.charAt(0) + party.substring(1).toLowerCase(Locale.ROOT) + "! "
                             + entry.getValue().name() + " takes the seat.";
-                    state.recentPoliticalEvents.add(0, text);
+                    PartyTally electorate = new PartyTally();
+        for (int villageId : state.villageIds) {
+            Village village = villages.stream().filter(v -> v.getId() == villageId).findFirst().orElse(null);
+            if (village == null) continue;
+            village.getResidentPolitics().values().stream().filter(ResidentPolitics::adult).forEach(r -> electorate.add(r.party()));
+        }
+        String reported = "Electorate affiliation (not ballots): D " + electorate.democrats + ", R " + electorate.republicans + ", I " + electorate.independents + ". " + text;
+        state.latestElectionResults.put("statewide", reported);
+        text = reported;
+        state.recentPoliticalEvents.add(0, text);
                     while (state.recentPoliticalEvents.size() > 8) state.recentPoliticalEvents.remove(state.recentPoliticalEvents.size() - 1);
                     announceAll("politics.event.news", text);
                 }
@@ -274,12 +283,12 @@ public class PoliticsManager extends PersistentState {
             int roll = world.random.nextInt(100);
             String event;
             if (roll < 16) {
-                if (target != null) {
-                    event = state.name + ": " + target.name() + " is caught up in a corruption scandal. Their approval is sinking.";
-                    adjustApproval(state, target, -14);
-                } else {
-                    event = state.name + ": a public corruption allegation has become a political scandal.";
-                }
+                String[] scandalTypes = {"a campaign-finance disclosure controversy", "a questionable public contract", "an ethics investigation", "a patronage allegation", "a conflict-of-interest inquiry", "a bribery allegation"};
+                String scandal = scandalTypes[world.random.nextInt(scandalTypes.length)];
+                event = state.name + ": " + (target == null ? "Officials face " : target.name() + " faces ") + scandal + ".";
+                if (target != null) adjustApproval(state, target, -14);
+                state.scandals.add(0, event);
+                while (state.scandals.size() > 20) state.scandals.remove(state.scandals.size() - 1);
             } else if (roll < 30) {
                 event = state.name + ": residents report a rise in local crime. Public safety is now the top issue.";
                 for (Official official : officials) adjustApproval(state, official, -4);
@@ -499,15 +508,53 @@ public class PoliticsManager extends PersistentState {
 
     private void implementStateLaws(Map<Integer, Village> active) {
         for (PoliticalState state : states.values()) {
-            if (state.governor == null || state.representatives.isEmpty()) continue;
-            if (state.proposedLaws.remove("Business Licensing")) state.activeLaws.add("Business Licensing");
-            if (state.proposedLaws.remove("Community Safety Program")) state.activeLaws.add("Community Safety Program");
-            if (state.proposedLaws.remove("Public Works Program")) state.activeLaws.add("Public Works Program");
+            // A bill needs a majority of the elected legislature, then the governor's signature.
+            if (!state.representatives.isEmpty() && !state.proposedLaws.isEmpty()) {
+                for (String bill : new ArrayList<>(state.proposedLaws)) {
+                    int yes = 0, no = 0;
+                    List<Official> legislators = new ArrayList<>(state.representatives.values());
+                    legislators.addAll(state.senators);
+                    for (Official member : legislators) {
+                        boolean supports = switch (bill.toLowerCase(Locale.ROOT)) {
+                            case "business licensing" -> member.party() != Party.REPUBLICAN;
+                            case "community safety program" -> member.party() != Party.INDEPENDENT;
+                            case "public works program" -> true;
+                            case "no municipal tax" -> member.party() == Party.REPUBLICAN;
+                            case "municipal tax: 5%" -> member.party() != Party.REPUBLICAN;
+                            default -> member.party() != Party.INDEPENDENT;
+                        };
+                        if (supports) yes++; else no++;
+                    }
+                    String vote = "Yea " + yes + " – Nay " + no;
+                    state.billVoteRecords.put(bill, vote);
+                    if (yes <= no) {
+                        state.billStatus.put(bill, "Failed in legislature (" + vote + ")");
+                        state.proposedLaws.remove(bill);
+                        state.recentPoliticalEvents.add(0, state.name + ": the legislature rejected " + bill + " (" + vote + ").");
+                    } else if (state.governor == null) {
+                        state.billStatus.put(bill, "Passed legislature; awaiting governor");
+                    } else {
+                        boolean signs = state.governor.party() != Party.INDEPENDENT || world.random.nextInt(4) != 0;
+                        if (signs) {
+                            state.activeLaws.add(bill);
+                            state.billStatus.put(bill, "Signed and enacted (" + vote + ")");
+                            state.proposedLaws.remove(bill);
+                            state.recentPoliticalEvents.add(0, state.name + ": Governor " + state.governor.name() + " signed " + bill + " into law.");
+                        } else {
+                            state.billStatus.put(bill, "Vetoed by governor (" + vote + ")");
+                            state.proposedLaws.remove(bill);
+                            state.recentPoliticalEvents.add(0, state.name + ": Governor " + state.governor.name() + " vetoed " + bill + ".");
+                        }
+                    }
+                }
+            }
             for (int villageId : state.villageIds) {
                 Village village = active.get(villageId);
                 if (village == null) continue;
-                if (state.activeLaws.contains("No Municipal Tax")) village.setTaxes(0.0f);
-                if (state.activeLaws.contains("Municipal Tax: 5%")) village.setTaxes(0.05f);
+                float tax = state.stateTaxRate;
+                if (state.activeLaws.contains("No Municipal Tax")) tax = 0.0f;
+                if (state.activeLaws.contains("Municipal Tax: 5%")) tax = 0.05f;
+                village.setTaxes(Math.max(0.0f, Math.min(1.0f, tax)));
                 village.markDirty();
             }
         }

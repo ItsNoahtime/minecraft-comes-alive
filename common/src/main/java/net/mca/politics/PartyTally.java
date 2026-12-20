@@ -85,16 +85,29 @@ public class PartyTally {
         return letter + "+" + percent;
     }
 
-    /** Strong red/blue partisan scale. Balanced areas are neutral gray; no purple midpoint. */
+    /**
+     * Election-style partisan categories. Lean is the two-party margin expressed as a
+     * fraction: Tilt 0.1-1%, Lean 1-5%, Likely 5-15%, Solid 15%+.
+     * Each category has a distinct shade; the neutral center never becomes purple.
+     */
     public int getColor(int alpha) {
         if (total() == 0) return (alpha << 24) | 0x777777;
-        float lean = getLean();
-        float strength = Math.abs(lean);
+        float margin = Math.abs(getLean());
         int neutral = 0x858585;
-        int target = lean >= 0 ? 0x1769E0 : 0xD83A3A;
-        int r = (int) (((neutral >> 16) & 255) + ((((target >> 16) & 255) - ((neutral >> 16) & 255)) * strength));
-        int g = (int) (((neutral >> 8) & 255) + ((((target >> 8) & 255) - ((neutral >> 8) & 255)) * strength));
-        int b = (int) ((neutral & 255) + (((target & 255) - (neutral & 255)) * strength));
-        return (alpha << 24) | (r << 16) | (g << 8) | b;
+        int target = getLean() >= 0 ? 0x1769E0 : 0xD83A3A;
+        int categoryColor;
+        if (margin >= 0.15f) categoryColor = target;                 // Solid
+        else if (margin >= 0.05f) categoryColor = mix(neutral, target, 0.68f); // Likely
+        else if (margin >= 0.01f) categoryColor = mix(neutral, target, 0.42f); // Lean
+        else if (margin >= 0.001f) categoryColor = mix(neutral, target, 0.20f); // Tilt
+        else categoryColor = neutral;
+        return (alpha << 24) | categoryColor;
+    }
+
+    private static int mix(int from, int to, float amount) {
+        int r = Math.round(((from >> 16) & 255) * (1 - amount) + ((to >> 16) & 255) * amount);
+        int g = Math.round(((from >> 8) & 255) * (1 - amount) + ((to >> 8) & 255) * amount);
+        int b = Math.round((from & 255) * (1 - amount) + (to & 255) * amount);
+        return (r << 16) | (g << 8) | b;
     }
 }

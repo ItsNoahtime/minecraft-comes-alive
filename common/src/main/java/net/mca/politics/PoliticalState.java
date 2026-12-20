@@ -55,6 +55,14 @@ public class PoliticalState {
     /** Approval ratings are retained for officials while they hold office. */
     public final Map<String, Integer> officialApproval = new HashMap<>();
     public final List<String> recentPoliticalEvents = new ArrayList<>();
+    /** Legislation workflow: proposed -> passed -> signed/vetoed/enacted. */
+    public final Map<String, String> billStatus = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    public final Map<String, String> billVoteRecords = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    /** Tax rate is a fraction; revenue is a persistent simulated accounting total. */
+    public float stateTaxRate = 0.05f;
+    public long taxRevenue = 0L;
+    public final List<String> scandals = new ArrayList<>();
+    public final Map<String, String> latestElectionResults = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     public long nextPoliticalEventDay = 0;
     public long nextElectionDay = 0;
     /** State legislative districts are redrawn on a 28-day cycle. */
@@ -127,6 +135,16 @@ public class PoliticalState {
         for (String key : approval.getKeys()) officialApproval.put(key, approval.getInt(key));
         NbtList events = nbt.getList("recentPoliticalEvents", NbtElement.STRING_TYPE);
         for (int i = 0; i < events.size(); i++) recentPoliticalEvents.add(events.getString(i));
+        NbtCompound statuses = nbt.getCompound("billStatus");
+        for (String key : statuses.getKeys()) billStatus.put(key, statuses.getString(key));
+        NbtCompound votes = nbt.getCompound("billVoteRecords");
+        for (String key : votes.getKeys()) billVoteRecords.put(key, votes.getString(key));
+        stateTaxRate = Math.max(0.0f, Math.min(1.0f, nbt.contains("stateTaxRate") ? nbt.getFloat("stateTaxRate") : 0.05f));
+        taxRevenue = Math.max(0L, nbt.getLong("taxRevenue"));
+        NbtList scandalList = nbt.getList("scandals", NbtElement.STRING_TYPE);
+        for (int i = 0; i < scandalList.size(); i++) scandals.add(scandalList.getString(i));
+        NbtCompound electionResults = nbt.getCompound("latestElectionResults");
+        for (String key : electionResults.getKeys()) latestElectionResults.put(key, electionResults.getString(key));
 
         NbtList districts = nbt.getList("districts", NbtElement.COMPOUND_TYPE);
         for (int i = 0; i < districts.size(); i++) {
@@ -201,6 +219,13 @@ public class PoliticalState {
         NbtCompound momentum = new NbtCompound(); rallyMomentum.forEach((k, v) -> momentum.putFloat(Integer.toString(k), v)); nbt.put("rallyMomentum", momentum);
         NbtCompound approval = new NbtCompound(); officialApproval.forEach(approval::putInt); nbt.put("officialApproval", approval);
         NbtList events = new NbtList(); recentPoliticalEvents.forEach(e -> events.add(net.minecraft.nbt.NbtString.of(e))); nbt.put("recentPoliticalEvents", events);
+
+        NbtCompound statuses = new NbtCompound(); billStatus.forEach(statuses::putString); nbt.put("billStatus", statuses);
+        NbtCompound votes = new NbtCompound(); billVoteRecords.forEach(votes::putString); nbt.put("billVoteRecords", votes);
+        nbt.putFloat("stateTaxRate", Math.max(0.0f, Math.min(1.0f, stateTaxRate)));
+        nbt.putLong("taxRevenue", Math.max(0L, taxRevenue));
+        NbtList scandalList = new NbtList(); scandals.forEach(item -> scandalList.add(net.minecraft.nbt.NbtString.of(item))); nbt.put("scandals", scandalList);
+        NbtCompound electionResults = new NbtCompound(); latestElectionResults.forEach(electionResults::putString); nbt.put("latestElectionResults", electionResults);
 
         NbtList districts = new NbtList();
         villageDistricts.forEach((village, district) -> {
