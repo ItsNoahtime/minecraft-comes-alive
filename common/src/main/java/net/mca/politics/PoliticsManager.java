@@ -87,7 +87,56 @@ public class PoliticsManager extends PersistentState {
         electStates(active, day);
         electLocals(active, day);
         refreshCaches(active);
+        implementStateLaws(active);
+        implementLocalLaws(active);
+        refreshGridPartyControl();
         markDirty();
+    }
+
+
+    /** Re-evaluate each painted grid cell against its elected district representative.
+     * Cells whose controlling party changed since the previous election are retained as flip lines. */
+    private void refreshGridPartyControl() {
+        for (PoliticalState state : states.values()) {
+            for (Map.Entry<String, Integer> cell : state.gridDistricts.entrySet()) {
+                Official representative = state.representatives.get(cell.getValue());
+                if (representative == null) representative = state.districtSenators.get(cell.getValue());
+                if (representative == null) continue;
+                String party = representative.party().name();
+                String previous = state.gridPartyControl.put(cell.getKey(), party);
+                if (previous != null && !previous.equals(party)) state.flippedGridCells.add(cell.getKey());
+            }
+        }
+    }
+
+    /** Snapshot of saved map assignments for the Blueprint client. */
+    public Map<String, Integer> getGridDistricts(int stateId) {
+        PoliticalState state = states.get(stateId);
+        return state == null ? Collections.emptyMap() : new HashMap<>(state.gridDistricts);
+    }
+
+    public Set<String> getGridFlipCells(int stateId) {
+        PoliticalState state = states.get(stateId);
+        return state == null ? Collections.emptySet() : new HashSet<>(state.flippedGridCells);
+    }
+
+    /** Assign a fixed 16x16-block world grid cell to a district. Coordinates are chunk coordinates. */
+    public boolean setGridDistrict(int stateId, int chunkX, int chunkZ, int district) {
+        PoliticalState state = states.get(stateId);
+        if (state == null || district < 0 || district >= MAX_DISTRICTS) return false;
+        String key = chunkX + "," + chunkZ;
+        Integer previous = state.gridDistricts.put(key, district);
+        if (previous != null && previous != district) state.flippedGridCells.add(key);
+        markDirty();
+        return true;
+    }
+
+    public boolean clearGridFlipHistory(int stateId) {
+        PoliticalState state = states.get(stateId);
+        if (state == null) return false;
+        state.flippedGridCells.clear();
+        markDirty();
+        return true;
     }
 
     /** Force the normal 28-day redistricting algorithm immediately for every formed state. */
@@ -124,7 +173,39 @@ public class PoliticsManager extends PersistentState {
         electStates(active, day);
         electLocals(active, day);
         refreshCaches(active);
+        implementStateLaws(active);
+        implementLocalLaws(active);
+        refreshGridPartyControl();
         markDirty();
+    }
+
+    /** Elected executives and legislatures enact their recorded platform proposals and apply supported policies. */
+    private void implementLocalLaws(Map<Integer, Village> active) {
+        for (Village village : active.values()) {
+            VillagePolitics politics = village.getPolitics();
+            if (politics.local == null) continue;
+            boolean changed = politics.localLaws.add("Village Maintenance Ordinance");
+            changed |= politics.localLaws.add("Market Licensing Ordinance");
+            // The elected mayor/supervisor is the local executive responsible for applying the town's tax rule.
+            if (politics.localLaws.contains("No Local Tax")) village.setTaxes(0.0f);
+            if (changed) village.markDirty();
+        }
+    }
+
+    private void implementStateLaws(Map<Integer, Village> active) {
+        for (PoliticalState state : states.values()) {
+            if (state.governor == null || state.representatives.isEmpty()) continue;
+            if (state.proposedLaws.remove("Business Licensing")) state.activeLaws.add("Business Licensing");
+            if (state.proposedLaws.remove("Community Safety Program")) state.activeLaws.add("Community Safety Program");
+            if (state.proposedLaws.remove("Public Works Program")) state.activeLaws.add("Public Works Program");
+            for (int villageId : state.villageIds) {
+                Village village = active.get(villageId);
+                if (village == null) continue;
+                if (state.activeLaws.contains("No Municipal Tax")) village.setTaxes(0.0f);
+                if (state.activeLaws.contains("Municipal Tax: 5%")) village.setTaxes(0.05f);
+                village.markDirty();
+            }
+        }
     }
 
     // ------------------------------------------------------------------------------------------------------------
@@ -224,6 +305,10 @@ public class PoliticsManager extends PersistentState {
                 state.localStyle = world.random.nextFloat() < Config.getInstance().politicsSupervisorChance
                         ? Office.SUPERVISOR : Office.MAYOR;
                 states.put(state.id, state);
+                state.activeLaws.add("No Municipal Tax");
+                state.proposedLaws.add("Business Licensing");
+                state.proposedLaws.add("Community Safety Program");
+                state.proposedLaws.add("Public Works Program");
                 cluster.forEach(v -> joinState(state, v));
                 announceAll("politics.event.state_founded", state.name, cluster.size());
             }

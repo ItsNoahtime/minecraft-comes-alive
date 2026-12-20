@@ -5,6 +5,8 @@ import net.mca.client.gui.widget.TooltipButtonWidget;
 import net.mca.client.gui.widget.WidgetUtils;
 import net.mca.cobalt.network.NetworkHandler;
 import net.mca.network.c2s.GetVillageRequest;
+import net.mca.network.c2s.GridDistrictMessage;
+import net.mca.network.c2s.GetGridDistrictsRequest;
 import net.mca.politics.Official;
 import net.mca.politics.Party;
 import net.mca.politics.PartyTally;
@@ -66,6 +68,16 @@ public class BlueprintScreen extends ExtendedScreen {
     // partisan lean overlay and the area the player has drawn on the map
     private static final int MAP_SIZE = 75;
     private boolean showLean = false;
+    private boolean gridEditMode = false;
+    private boolean showDistrictGrid = true;
+    private boolean showDistrictOverlay = false;
+    private boolean paintingGrid = false;
+    private int selectedGridDistrict = 0;
+    private final Map<String, Integer> gridPreview = new HashMap<>();
+    private static final Map<Integer, Map<String, Integer>> savedGridByState = new HashMap<>();
+    private static final Map<Integer, Set<String>> savedFlipByState = new HashMap<>();
+    private final Set<String> flipPreview = new HashSet<>();
+    private String lastPaintedCell = "";
     private boolean selecting = false;
     private boolean hasSelection = false;
     private int selX0;
@@ -81,6 +93,11 @@ public class BlueprintScreen extends ExtendedScreen {
 
     public BlueprintScreen() {
         super(Text.literal("Blueprint"));
+    }
+
+    public static void receiveGridDistricts(int stateId, Map<String, Integer> districts, Set<String> flips) {
+        savedGridByState.put(stateId, new HashMap<>(districts));
+        savedFlipByState.put(stateId, new HashSet<>(flips));
     }
 
     private void saveVillage() {
@@ -132,6 +149,7 @@ public class BlueprintScreen extends ExtendedScreen {
     @Override
     public void init() {
         NetworkHandler.sendToServer(new GetVillageRequest());
+        NetworkHandler.sendToServer(new GetGridDistrictsRequest());
         setPage("waiting");
     }
 
@@ -152,7 +170,7 @@ public class BlueprintScreen extends ExtendedScreen {
         //page selection
         int bx = width / 2 - 180;
         int by = height / 2 - 56;
-        if (!page.equals("rename") && (!page.equals("empty") && !page.equals("waiting"))) {
+        if (!page.equals("rename") && (!page.equals("empty") && !page.equals("waiting") && !page.equals("districts"))) {
             for (String p : new String[]{"map", "rank", "catalog", "villagers", "politics", "rules", "refresh"}) {
                 ButtonWidget widget = new ButtonWidget(bx, by, 80, 20, Text.translatable("gui.blueprint." + p), b -> setPage(p));
                 addDrawableChild(widget);
@@ -262,8 +280,40 @@ public class BlueprintScreen extends ExtendedScreen {
                         hasSelection = false;
                         setPage("map");
                     }));
+                    by += 22;
+                    addDrawableChild(new ButtonWidget(bx, by, 96, 20,
+                            Text.literal("District Editor"), b -> {
+                        gridEditMode = true;
+                        showDistrictOverlay = true;
+                        setPage("districts");
+                    }));
                 }
 
+                break;
+            case "districts":
+                // Dedicated district editor controls. Painting is server-authoritative and autosaved per cell.
+                int editorY = height / 2 - 62;
+                addDrawableChild(new ButtonWidget(8, editorY, 112, 20,
+                        Text.literal(gridEditMode ? "Brush: ON" : "Brush: OFF"), b -> {
+                    gridEditMode = !gridEditMode;
+                    paintingGrid = false;
+                    setPage("districts");
+                }));
+                addDrawableChild(new ButtonWidget(8, editorY + 23, 112, 20,
+                        Text.literal(showDistrictGrid ? "Grid: ON" : "Grid: OFF"), b -> {
+                    showDistrictGrid = !showDistrictGrid;
+                    setPage("districts");
+                }));
+                addDrawableChild(new ButtonWidget(8, editorY + 46, 112, 20,
+                        Text.literal("District: CD-" + (selectedGridDistrict + 1)), b -> {
+                    selectedGridDistrict = (selectedGridDistrict + 1) % 5;
+                    setPage("districts");
+                }));
+                addDrawableChild(new ButtonWidget(8, editorY + 69, 112, 20,
+                        Text.literal("Back to Map"), b -> {
+                    gridEditMode = false;
+                    setPage("map");
+                }));
                 break;
             case "rank":
                 break;
@@ -365,6 +415,11 @@ public class BlueprintScreen extends ExtendedScreen {
                 renderMap(context);
                 renderLeanSummary(context);
             }
+            case "districts" -> {
+                renderName(context);
+                renderMap(context);
+                renderDistrictInfo(context);
+            }
             case "advanced" -> {
                 renderName(context);
                 renderMap(context);
@@ -411,7 +466,7 @@ public class BlueprintScreen extends ExtendedScreen {
 
     private void renderMap(DrawContext context) {
         final MatrixStack matrices = context.getMatrices();
-        int mapSize = 75;
+        int mapSize = getMapSize();
         int y = height / 2 + 8;
         WidgetUtils.drawRectangle(context, width / 2 - mapSize, y - mapSize, width / 2 + mapSize, y + mapSize, 0xffffff88);
 
@@ -439,6 +494,53 @@ public class BlueprintScreen extends ExtendedScreen {
         ClientPlayerEntity player = client.player;
         if (player != null) {
             WidgetUtils.drawRectangle(context, (int) player.getX() - 1, (int) player.getZ() - 1, (int) player.getX() + 1, (int) player.getZ() + 1, 0xffff00ff);
+        }
+
+        // Fixed 16x16-block snap grid. In edit mode, painted cells are previewed in the selected district colour.
+        if ((showDistrictOverlay || gridEditMode || page.equals("districts")) && village.getPolitics().stateId >= 0) {
+            int half = (int) Math.ceil(mapSize / Math.max(0.05f, sc));
+            int minChunkX = Math.floorDiv(mapCenterX - half, 16);
+            int maxChunkX = Math.floorDiv(mapCenterX + half, 16);
+            int minChunkZ = Math.floorDiv(mapCenterZ - half, 16);
+            int maxChunkZ = Math.floorDiv(mapCenterZ + half, 16);
+            int[] districtColors = {0x66e34b4b, 0x66477be5, 0x66a34bd1, 0x6654b64b, 0x66e5ce3e};
+            for (int cx = minChunkX; cx <= maxChunkX; cx++) {
+                for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+                    int x0 = cx * 16, z0 = cz * 16;
+                    int x1 = x0 + 16, z1 = z0 + 16;
+                    String cellKey = cx + "," + cz;
+                    Integer district = gridPreview.get(cellKey);
+                    if (district == null && village.getPolitics().stateId >= 0) {
+                        district = savedGridByState.getOrDefault(village.getPolitics().stateId, Collections.emptyMap()).get(cellKey);
+                    }
+                    if (district != null) {
+                        context.fill(x0, z0, x1, z1, districtColors[Math.floorMod(district, districtColors.length)]);
+                        // Draw borders only where a neighbouring cell belongs to another district.
+                        int north = getDistrictAt(cx, cz - 1);
+                        int south = getDistrictAt(cx, cz + 1);
+                        int west = getDistrictAt(cx - 1, cz);
+                        int east = getDistrictAt(cx + 1, cz);
+                        int border = 0xfff4f4f4;
+                        if (north != district) context.fill(x0, z0, x1, z0 + 2, border);
+                        if (south != district) context.fill(x0, z1 - 2, x1, z1, border);
+                        if (west != district) context.fill(x0, z0, x0 + 2, z1, border);
+                        if (east != district) context.fill(x1 - 2, z0, x1, z1, border);
+                    }
+                    boolean flipped = flipPreview.contains(cellKey) || savedFlipByState.getOrDefault(village.getPolitics().stateId, Collections.emptySet()).contains(cellKey);
+                    if (flipped) {
+                        context.fill(x0, z0, x1, z0 + 3, 0xffffd34e);
+                        context.fill(x0, z1 - 3, x1, z1, 0xffffd34e);
+                        context.fill(x0, z0, x0 + 3, z1, 0xffffd34e);
+                        context.fill(x1 - 3, z0, x1, z1, 0xffffd34e);
+                    }
+                    if (showDistrictGrid || gridEditMode) {
+                        context.fill(x0, z0, x1, z0 + 1, 0x99ffffff);
+                        context.fill(x0, z1 - 1, x1, z1, 0x99ffffff);
+                        context.fill(x0, z0, x0 + 1, z1, 0x99ffffff);
+                        context.fill(x1 - 1, z0, x1, z1, 0x99ffffff);
+                    }
+                }
+            }
         }
 
         //buildings
@@ -503,6 +605,10 @@ public class BlueprintScreen extends ExtendedScreen {
         }
 
         matrices.pop();
+
+        if (page.equals("districts")) {
+            renderDistrictLabels(context);
+        }
 
         //sort vertically
         hoverBuildings.sort((a, b) -> b.getCenter().getY() - a.getCenter().getY());
@@ -706,6 +812,14 @@ public class BlueprintScreen extends ExtendedScreen {
             client.setScreen(new FamilyTreeScreen(selectedVillager));
         }
 
+        // Start a snapped 16x16-block district brush stroke.
+        if ((page.equals("map") || page.equals("districts")) && gridEditMode && button == 0 && isInsideMap(mouseX, mouseY)
+                && village.getPolitics().stateId >= 0) {
+            paintingGrid = true;
+            paintGridCell(mouseX, mouseY);
+            return true;
+        }
+
         // start drawing an area on the map
         if (page.equals("map") && showLean && button == 0 && isInsideMap(mouseX, mouseY)) {
             selecting = true;
@@ -722,6 +836,10 @@ public class BlueprintScreen extends ExtendedScreen {
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+        if (paintingGrid && button == 0 && isInsideMap(mouseX, mouseY)) {
+            paintGridCell(mouseX, mouseY);
+            return true;
+        }
         if (selecting && button == 0) {
             selX1 = toWorldX(mouseX);
             selZ1 = toWorldZ(mouseY);
@@ -732,6 +850,11 @@ public class BlueprintScreen extends ExtendedScreen {
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (paintingGrid && button == 0) {
+            paintingGrid = false;
+            lastPaintedCell = "";
+            return true;
+        }
         if (selecting && button == 0) {
             selecting = false;
             // a plain click clears the selection
@@ -743,18 +866,104 @@ public class BlueprintScreen extends ExtendedScreen {
         return super.mouseReleased(mouseX, mouseY, button);
     }
 
+    private int getMapSize() {
+        return page.equals("districts") ? Math.max(76, Math.min(88, height / 2 - 24)) : MAP_SIZE;
+    }
+
+    private Integer getDistrictAt(int chunkX, int chunkZ) {
+        String key = chunkX + "," + chunkZ;
+        Integer preview = gridPreview.get(key);
+        if (preview != null) return preview;
+        return savedGridByState.getOrDefault(village.getPolitics().stateId, Collections.emptyMap()).get(key);
+    }
+
+    private void renderDistrictInfo(DrawContext context) {
+        int x = width - 112;
+        int y = height / 2 - 65;
+        int[] colors = {0xffe34b4b, 0xff477be5, 0xffa34bd1, 0xff54b64b, 0xffe5ce3e};
+        int district = Math.floorMod(selectedGridDistrict, 5);
+        context.fill(x - 5, y - 7, width - 4, y + 132, 0xc0101010);
+        context.drawTextWithShadow(textRenderer, Text.literal("District Info"), x, y, 0xffffff00);
+        context.fill(x, y + 15, x + 10, y + 25, colors[district]);
+        context.drawTextWithShadow(textRenderer, Text.literal("Selected: CD-" + (district + 1)), x + 14, y + 15, 0xffffffff);
+        context.drawTextWithShadow(textRenderer, Text.literal("Districts"), x, y + 32, 0xffffff00);
+        for (int i = 0; i < 5; i++) {
+            int rowY = y + 46 + i * 12;
+            context.fill(x, rowY + 1, x + 8, rowY + 9, colors[i]);
+            context.drawTextWithShadow(textRenderer,
+                    Text.literal("CD-" + (i + 1) + "  " + countDistrictCells(i) + " cells"), x + 12, rowY, 0xffffffff);
+        }
+        context.drawTextWithShadow(textRenderer, Text.literal("Town: " + village.getName()), x, y + 111, 0xffffffff);
+        context.drawTextWithShadow(textRenderer, Text.literal("Pop: " + village.getPopulation()), x, y + 123, 0xffffffff);
+    }
+
+    private void renderDistrictLabels(DrawContext context) {
+        Map<String, Integer> cells = new HashMap<>(savedGridByState.getOrDefault(village.getPolitics().stateId, Collections.emptyMap()));
+        cells.putAll(gridPreview);
+        int[] sumX = new int[5];
+        int[] sumZ = new int[5];
+        int[] counts = new int[5];
+        for (Map.Entry<String, Integer> entry : cells.entrySet()) {
+            int district = entry.getValue();
+            if (district < 0 || district >= 5) continue;
+            String[] parts = entry.getKey().split(",");
+            if (parts.length != 2) continue;
+            try {
+                int cellX = Integer.parseInt(parts[0]);
+                int cellZ = Integer.parseInt(parts[1]);
+                sumX[district] += cellX * 16 + 8;
+                sumZ[district] += cellZ * 16 + 8;
+                counts[district]++;
+            } catch (NumberFormatException ignored) {
+                // Ignore malformed persisted cell keys.
+            }
+        }
+        for (int i = 0; i < 5; i++) {
+            if (counts[i] == 0) continue;
+            int worldX = sumX[i] / counts[i];
+            int worldZ = sumZ[i] / counts[i];
+            int screenX = (int) (width / 2.0 + (worldX - mapCenterX) * mapScale);
+            int screenY = (int) (mapScreenY + (worldZ - mapCenterZ) * mapScale);
+            context.fill(screenX - 17, screenY - 8, screenX + 17, screenY + 8, 0xb0101010);
+            context.drawCenteredTextWithShadow(textRenderer, Text.literal("CD-" + (i + 1)), screenX, screenY - 4, 0xffffffff);
+        }
+    }
+
+    private int countDistrictCells(int district) {
+        Map<String, Integer> cells = new HashMap<>(savedGridByState.getOrDefault(village.getPolitics().stateId, Collections.emptyMap()));
+        cells.putAll(gridPreview);
+        int count = 0;
+        for (Integer value : cells.values()) if (value != null && value == district) count++;
+        return count;
+    }
+
+    private void paintGridCell(double mouseX, double mouseY) {
+        int chunkX = Math.floorDiv(toWorldX(mouseX), 16);
+        int chunkZ = Math.floorDiv(toWorldZ(mouseY), 16);
+        String key = chunkX + "," + chunkZ;
+        if (key.equals(lastPaintedCell)) return;
+        lastPaintedCell = key;
+        Integer previousDistrict = gridPreview.put(key, selectedGridDistrict);
+        if (previousDistrict != null && previousDistrict != selectedGridDistrict) flipPreview.add(key);
+        NetworkHandler.sendToServer(new GridDistrictMessage(village.getPolitics().stateId,
+                chunkX, chunkZ, selectedGridDistrict));
+    }
+
     private boolean isInsideMap(double mx, double my) {
         int cy = height / 2 + 8;
-        return mx >= width / 2.0 - MAP_SIZE && mx <= width / 2.0 + MAP_SIZE && my >= cy - MAP_SIZE && my <= cy + MAP_SIZE;
+        int size = getMapSize();
+        return mx >= width / 2.0 - size && mx <= width / 2.0 + size && my >= cy - size && my <= cy + size;
     }
 
     private int toWorldX(double mx) {
-        double clamped = Math.max(width / 2.0 - MAP_SIZE, Math.min(width / 2.0 + MAP_SIZE, mx));
+        int size = getMapSize();
+        double clamped = Math.max(width / 2.0 - size, Math.min(width / 2.0 + size, mx));
         return (int) Math.floor((clamped - width / 2.0) / mapScale + mapCenterX);
     }
 
     private int toWorldZ(double my) {
-        double clamped = Math.max(mapScreenY - MAP_SIZE, Math.min(mapScreenY + MAP_SIZE, my));
+        int size = getMapSize();
+        double clamped = Math.max(mapScreenY - size, Math.min(mapScreenY + size, my));
         return (int) Math.floor((clamped - mapScreenY) / mapScale + mapCenterZ);
     }
 

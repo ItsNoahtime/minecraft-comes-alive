@@ -521,6 +521,18 @@ public class Building implements Serializable {
         lastEconomicUpdate = now;
     }
 
+    /** Explicitly registers or renames a commercial business through the Business Stick. */
+    public void registerBusiness(String name, String owner, int value, int employees, long now) {
+        if (name == null || name.isBlank()) return;
+        businessName = name.trim();
+        if (owner != null && !owner.isBlank()) businessOwner = owner;
+        propertyValue = Math.max(100, value);
+        employeeCount = Math.max(1, employees);
+        businessFunds = Math.max(businessFunds, value / 4);
+        businessOpen = true;
+        lastEconomicUpdate = now;
+    }
+
     public void updateBusiness(String owner, int funds, int revenue, int employees, int value,
                                boolean open, long now) {
         if (businessName.isEmpty()) return;

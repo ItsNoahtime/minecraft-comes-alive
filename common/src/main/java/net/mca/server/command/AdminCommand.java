@@ -64,6 +64,16 @@ public class AdminCommand {
                 .then(register("election", AdminCommand::runPoliticsElection))
                 .then(register("redistrict", AdminCommand::redistrictPolitics))
                 .then(register("officialsToTown", AdminCommand::bringOfficialsToTown))
+                .then(register("gridDistrict").then(CommandManager.argument("state", IntegerArgumentType.integer(1))
+                        .then(CommandManager.argument("chunkX", IntegerArgumentType.integer())
+                        .then(CommandManager.argument("chunkZ", IntegerArgumentType.integer())
+                        .then(CommandManager.argument("district", IntegerArgumentType.integer(0, 99)).executes(AdminCommand::setGridDistrict))))))
+                .then(register("clearFlipLines").then(CommandManager.argument("state", IntegerArgumentType.integer(1)).executes(AdminCommand::clearFlipLines)))
+                .then(register("states", AdminCommand::listPoliticalStates))
+                .then(register("law").then(CommandManager.argument("action", StringArgumentType.word())
+                        .then(CommandManager.argument("state", IntegerArgumentType.integer(1))
+                        .executes(AdminCommand::manageLaw)
+                        .then(CommandManager.argument("name", StringArgumentType.greedyString()).executes(AdminCommand::manageLaw)))))
                 .requires((serverCommandSource) -> serverCommandSource.hasPermissionLevel(2))
         );
     }
@@ -105,6 +115,57 @@ public class AdminCommand {
         }
         success("Moved " + moved + " currently loaded elected official(s) to your position. Unloaded officials were left untouched.", ctx);
         return moved;
+    }
+
+    private static int listPoliticalStates(CommandContext<ServerCommandSource> ctx) {
+        for (PoliticalState state : PoliticsManager.get(ctx.getSource().getWorld()).getStates()) {
+            success("State " + state.id + ": " + state.name + " | " + state.villageIds.size()
+                    + " villages | " + state.activeLaws.size() + " active law(s) | "
+                    + (state.governor == null ? "no governor" : "Governor: " + state.governor.name()), ctx);
+        }
+        return 1;
+    }
+
+    private static int setGridDistrict(CommandContext<ServerCommandSource> ctx) {
+        int state = IntegerArgumentType.getInteger(ctx, "state");
+        int x = IntegerArgumentType.getInteger(ctx, "chunkX");
+        int z = IntegerArgumentType.getInteger(ctx, "chunkZ");
+        int district = IntegerArgumentType.getInteger(ctx, "district");
+        boolean ok = PoliticsManager.get(ctx.getSource().getWorld()).setGridDistrict(state, x, z, district);
+        if (ok) success("Assigned 16x16 grid cell " + x + "," + z + " to district " + district + ".", ctx);
+        else fail("Unknown state or invalid district.", ctx);
+        return ok ? 1 : 0;
+    }
+
+    private static int clearFlipLines(CommandContext<ServerCommandSource> ctx) {
+        boolean ok = PoliticsManager.get(ctx.getSource().getWorld()).clearGridFlipHistory(IntegerArgumentType.getInteger(ctx, "state"));
+        if (ok) success("Cleared saved district flip-line history.", ctx); else fail("Unknown state.", ctx);
+        return ok ? 1 : 0;
+    }
+
+    private static int manageLaw(CommandContext<ServerCommandSource> ctx) {
+        String action = StringArgumentType.getString(ctx, "action").toLowerCase(Locale.ROOT);
+        int id = IntegerArgumentType.getInteger(ctx, "state");
+        String name = ctx.getArguments().containsKey("name") ? StringArgumentType.getString(ctx, "name").trim() : "";
+        PoliticalState state = PoliticsManager.get(ctx.getSource().getWorld()).getStates().stream().filter(s -> s.id == id).findFirst().orElse(null);
+        if (state == null) { fail("Unknown political state.", ctx); return 0; }
+        if (action.equals("propose") && !name.isBlank()) {
+            state.proposedLaws.add(name); PoliticsManager.get(ctx.getSource().getWorld()).markDirty();
+            success("Law proposal recorded for " + state.name + ": " + name, ctx); return 1;
+        }
+        if (action.equals("pass") && state.proposedLaws.remove(name)) {
+            state.activeLaws.add(name); PoliticsManager.get(ctx.getSource().getWorld()).markDirty();
+            success(state.name + " enacted: " + name, ctx); return 1;
+        }
+        if (action.equals("repeal") && state.activeLaws.remove(name)) {
+            PoliticsManager.get(ctx.getSource().getWorld()).markDirty(); success(state.name + " repealed: " + name, ctx); return 1;
+        }
+        if (action.equals("list")) {
+            success(state.name + " active laws: " + String.join("; ", state.activeLaws), ctx);
+            success(state.name + " pending proposals: " + String.join("; ", state.proposedLaws), ctx); return 1;
+        }
+        fail("Use law list <state> <placeholder>, propose <state> <name>, pass <state> <exact name>, or repeal <state> <exact name>.", ctx);
+        return 0;
     }
 
     private static int listVillages(CommandContext<ServerCommandSource> ctx) {
@@ -387,6 +448,9 @@ public class AdminCommand {
         sendMessage(player, WHITE + " /mca-admin election " + GOLD + " - Run local and state elections immediately.");
         sendMessage(player, WHITE + " /mca-admin redistrict " + GOLD + " - Force the normal population-based redistricting algorithm.");
         sendMessage(player, WHITE + " /mca-admin officialsToTown " + GOLD + " - Bring loaded elected officials to your position.");
+        sendMessage(player, WHITE + " /mca-admin states " + GOLD + " - List state IDs, elected governors, and active law counts.");
+        sendMessage(player, WHITE + " /mca-admin gridDistrict state chunkX chunkZ district " + GOLD + " - Assign a snapped 16x16 grid cell.");
+        sendMessage(player, WHITE + " /mca-admin law list stateId " + GOLD + " - View laws; use propose/pass/repeal with a law name.");
         sendMessage(player, WHITE + " /mca-admin listVillages " + GOLD + " - Prints a list of all villages.");
         sendMessage(player, WHITE + " /mca-admin removeVillage id" + GOLD + " - Removed a village with given ID.");
 

@@ -18,6 +18,9 @@ public interface MessagesMCA {
         NetworkHandler.registerMessage(OpenGuiRequest.class);
         NetworkHandler.registerMessage(ReportBuildingMessage.class);
         NetworkHandler.registerMessage(SaveVillageMessage.class);
+        NetworkHandler.registerMessage(GridDistrictMessage.class);
+        NetworkHandler.registerMessage(GetGridDistrictsRequest.class);
+        NetworkHandler.registerMessage(GridDistrictsResponse.class);
         NetworkHandler.registerMessage(GetFamilyTreeRequest.class);
         NetworkHandler.registerMessage(GetFamilyTreeResponse.class);
         NetworkHandler.registerMessage(GetInteractDataRequest.class);

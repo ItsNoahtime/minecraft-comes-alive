@@ -27,6 +27,7 @@ public class VillagePolitics {
     public PartyTally statePopulation = new PartyTally();
     public PartyTally senateSeats = new PartyTally();
     public PartyTally houseSeats = new PartyTally();
+    public final java.util.Set<String> localLaws = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
     public VillagePolitics() {
     }
@@ -56,6 +57,8 @@ public class VillagePolitics {
         statePopulation = loadTally(nbt.getCompound("statePopulation"));
         senateSeats = loadTally(nbt.getCompound("senateSeats"));
         houseSeats = loadTally(nbt.getCompound("houseSeats"));
+        NbtList laws = nbt.getList("localLaws", NbtElement.STRING_TYPE);
+        for (int i = 0; i < laws.size(); i++) localLaws.add(laws.getString(i));
     }
 
     public NbtCompound save() {
@@ -82,6 +85,9 @@ public class VillagePolitics {
         nbt.put("statePopulation", saveTally(statePopulation));
         nbt.put("senateSeats", saveTally(senateSeats));
         nbt.put("houseSeats", saveTally(houseSeats));
+        NbtList laws = new NbtList();
+        localLaws.forEach(law -> laws.add(net.minecraft.nbt.NbtString.of(law)));
+        nbt.put("localLaws", laws);
         return nbt;
     }
 

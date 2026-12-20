@@ -83,9 +83,10 @@ public class VillagerPolitics {
      * village votes.
      */
     public void talk(ServerPlayerEntity player) {
-        entity.sendChatMessage(player, "dialogue.politics.party." + getParty().name().toLowerCase(Locale.ROOT));
-
         Village village = entity.getResidency().getHomeVillage().orElse(null);
+        String townName = village == null ? "this settlement" : village.getName();
+        entity.sendChatMessage(player, "dialogue.politics.party." + getParty().name().toLowerCase(Locale.ROOT), townName);
+
 
         if (office != Office.NONE && village != null) {
             boolean local = office == Office.MAYOR || office == Office.SUPERVISOR;

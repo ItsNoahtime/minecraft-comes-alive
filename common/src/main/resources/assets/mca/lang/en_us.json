@@ -994,5 +994,7 @@
   "buildingType.town_hall": "Town Hall",
   "buildingType.state_capitol": "State Capitol",
   "buildingType.commercial_space": "Commercial Space",
-  "buildingType.office_space": "Office Space"
+  "buildingType.office_space": "Office Space",
+  "item.mca.business_stick": "Business Stick",
+  "item.mca.business_stick.tooltip": "Rename in an anvil, then use on a registered building to designate it as a named commercial business."
 }

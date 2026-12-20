@@ -1422,9 +1422,27 @@ public class VillagerEntityMCA extends VillagerEntity implements VillagerLike<Vi
             home.ifPresent(v -> v.updateResident(this));
         } else if (this.age % 24000 == 7 && home.isPresent() && politics.getConviction() < 60
                    && random.nextFloat() < Config.getInstance().politicsPartyDriftChance) {
-            Party leader = home.get().tallyAll().getLeader();
-            if (leader != Party.INDEPENDENT && leader != politics.getParty()) {
-                politics.setParty(leader);
+            Village village = home.get();
+            Party leader = village.tallyAll().getLeader();
+            // Dense settlements tend to favor more collective services; sparse settlements tend to
+            // favor local control and lower taxes. Individual conviction and the local electorate
+            // still matter, so this is a gradual nudge rather than a forced party assignment.
+            int buildings = Math.max(1, village.getBuildings().size());
+            double residentsPerBuilding = (double) village.getPopulation() / buildings;
+            long clusteredPairs = 0;
+            List<net.mca.server.world.data.Building> structures = new ArrayList<>(village.getBuildings().values());
+            for (int i = 0; i < structures.size(); i++) {
+                for (int j = i + 1; j < structures.size(); j++) {
+                    if (structures.get(i).getCenter().getSquaredDistance(structures.get(j).getCenter()) <= 32 * 32) clusteredPairs++;
+                }
+            }
+            double clusterRatio = structures.size() < 2 ? 0 : (double) clusteredPairs / (structures.size() * (structures.size() - 1) / 2);
+            boolean urban = residentsPerBuilding >= 2.0 || clusterRatio >= 0.35;
+            Party localTrend = urban ? Party.DEMOCRAT : Party.REPUBLICAN;
+            Party target = leader != Party.INDEPENDENT && random.nextFloat() < 0.65f ? leader : localTrend;
+            if (target != politics.getParty() && random.nextFloat() < (urban ? 0.08f : 0.06f)) {
+                politics.setParty(target);
+                politics.setConviction(Math.max(10, politics.getConviction() - 5));
             }
         }
 
