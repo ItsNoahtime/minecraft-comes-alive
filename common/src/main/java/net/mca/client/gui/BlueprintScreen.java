@@ -516,15 +516,17 @@ public class BlueprintScreen extends ExtendedScreen {
                     if (district != null) {
                         context.fill(x0, z0, x1, z1, districtColors[Math.floorMod(district, districtColors.length)]);
                         // Draw borders only where a neighbouring cell belongs to another district.
-                        int north = getDistrictAt(cx, cz - 1);
-                        int south = getDistrictAt(cx, cz + 1);
-                        int west = getDistrictAt(cx - 1, cz);
-                        int east = getDistrictAt(cx + 1, cz);
+                        // Neighbouring cells may be unassigned. Keep their district IDs nullable
+                        // and treat an unassigned neighbour as an outer district boundary.
+                        Integer north = getDistrictAt(cx, cz - 1);
+                        Integer south = getDistrictAt(cx, cz + 1);
+                        Integer west = getDistrictAt(cx - 1, cz);
+                        Integer east = getDistrictAt(cx + 1, cz);
                         int border = 0xfff4f4f4;
-                        if (north != district) context.fill(x0, z0, x1, z0 + 2, border);
-                        if (south != district) context.fill(x0, z1 - 2, x1, z1, border);
-                        if (west != district) context.fill(x0, z0, x0 + 2, z1, border);
-                        if (east != district) context.fill(x1 - 2, z0, x1, z1, border);
+                        if (!Objects.equals(north, district)) context.fill(x0, z0, x1, z0 + 2, border);
+                        if (!Objects.equals(south, district)) context.fill(x0, z1 - 2, x1, z1, border);
+                        if (!Objects.equals(west, district)) context.fill(x0, z0, x0 + 2, z1, border);
+                        if (!Objects.equals(east, district)) context.fill(x1 - 2, z0, x1, z1, border);
                     }
                     boolean flipped = flipPreview.contains(cellKey) || savedFlipByState.getOrDefault(village.getPolitics().stateId, Collections.emptySet()).contains(cellKey);
                     if (flipped) {
