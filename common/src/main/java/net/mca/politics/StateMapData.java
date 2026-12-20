@@ -55,6 +55,8 @@ public class StateMapData implements Serializable {
     /** Counties are a second, independent layer. Their "villages" field counts the villages inside. */
     public final ArrayList<StateInfo> counties = new ArrayList<>();
     public final HashMap<Long, Integer> countyOwners = new HashMap<>();
+    /** Chunks actually visited by a player, persisted by the politics manager. */
+    public final java.util.HashSet<Long> explored = new java.util.HashSet<>();
 
     public StateMapData(int centerChunkX, int centerChunkZ, int radius) {
         this.centerChunkX = centerChunkX;

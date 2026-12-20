@@ -13,6 +13,8 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.Heightmap;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -34,6 +36,7 @@ public class StateMapScreen extends ExtendedScreen {
     private int brush = 1;
     private boolean eraseMode = false;
     private boolean countyLayer = false;
+    private boolean terrainEnabled = true;
     private int selectedState = -1;
     private int listOffset = 0;
     private boolean awaitingNewState = false;
@@ -140,6 +143,11 @@ public class StateMapScreen extends ExtendedScreen {
             rebuild();
         }));
         y += 22;
+        addDrawableChild(new ButtonWidget(px, y, pw, 20, Text.literal("Terrain: " + (terrainEnabled ? "On" : "Off")), b -> {
+            terrainEnabled = !terrainEnabled;
+            rebuild();
+        }));
+        y += 22;
         ButtonWidget zoomIn = addDrawableChild(new ButtonWidget(px, y, half, 20, Text.literal("Zoom +"), b -> {
             zoom = Math.max(0, zoom - 1);
             rebuild();
@@ -215,6 +223,26 @@ public class StateMapScreen extends ExtendedScreen {
         return (countyLayer ? latest.owners : latest.countyOwners).getOrDefault(key, -1);
     }
 
+    /** Draws a 4x4 surface sample from the actual loaded Minecraft chunk using vanilla map colours. */
+    private void drawTerrainChunk(DrawContext context, int chunkX, int chunkZ, int x0, int y0, int x1, int y1) {
+        if (client == null || client.world == null) return;
+        for (int sx = 0; sx < 4; sx++) {
+            for (int sz = 0; sz < 4; sz++) {
+                int blockX = chunkX * 16 + sx * 4 + 2;
+                int blockZ = chunkZ * 16 + sz * 4 + 2;
+                int surfaceY = client.world.getTopY(Heightmap.Type.WORLD_SURFACE, blockX, blockZ) - 1;
+                BlockPos pos = new BlockPos(blockX, Math.max(client.world.getBottomY(), surfaceY), blockZ);
+                int color = client.world.getBlockState(pos).getMapColor(client.world, pos).color;
+                if (color == 0) color = 0x30343a;
+                int sx0 = x0 + Math.round((x1 - x0) * sx / 4.0f);
+                int sx1 = x0 + Math.round((x1 - x0) * (sx + 1) / 4.0f);
+                int sy0 = y0 + Math.round((y1 - y0) * sz / 4.0f);
+                int sy1 = y0 + Math.round((y1 - y0) * (sz + 1) / 4.0f);
+                context.fill(sx0, sy0, sx1, sy1, 0xff000000 | (color & 0xFFFFFF));
+            }
+        }
+    }
+
     private boolean isLoaded(int chunkX, int chunkZ) {
         if (client == null || client.world == null) return false;
         return client.world.getChunkManager().isChunkLoaded(chunkX, chunkZ);
@@ -231,7 +259,7 @@ public class StateMapScreen extends ExtendedScreen {
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         renderBackground(context);
-        context.drawTextWithShadow(textRenderer, Text.literal((countyLayer ? "County Map" : "State Map") + "  -  left click paints, right click erases"), 30, 8, 0xffe4c879);
+        context.drawTextWithShadow(textRenderer, Text.literal((countyLayer ? "County Map" : "Country Map") + "  -  left click paints, right click erases  |  Terrain " + (terrainEnabled ? "ON" : "OFF")), 30, 8, 0xffe4c879);
 
         int n = radius() * 2 + 1;
         float cell = mapSize / (float) n;
@@ -269,10 +297,18 @@ public class StateMapScreen extends ExtendedScreen {
                 int y0 = mapY + Math.round(j * cell);
                 int y1 = mapY + Math.round((j + 1) * cell);
                 StateMapData.StateInfo info = owner[i][j] >= 0 && latest != null ? infoFor(owner[i][j]) : null;
-                if (info != null) {
-                    context.fill(x0, y0, x1, y1, ((loaded[i][j] ? 0xd0 : 0x60) << 24) | info.color);
-                } else if (loaded[i][j]) {
-                    context.fill(x0, y0, x1, y1, 0xff2c3b2c);
+                long chunkKey = StateMapData.key(firstX + i, firstZ + j);
+                boolean explored = latest != null && latest.explored.contains(chunkKey);
+                if (explored && loaded[i][j] && terrainEnabled) {
+                    drawTerrainChunk(context, firstX + i, firstZ + j, x0, y0, x1, y1);
+                } else if (explored && !terrainEnabled && loaded[i][j]) {
+                    context.fill(x0, y0, x1, y1, 0xff34383d);
+                } else {
+                    context.fill(x0, y0, x1, y1, 0xff111318);
+                }
+                // Political fills are translucent so the real world terrain remains visible beneath them.
+                if (info != null && explored) {
+                    context.fill(x0, y0, x1, y1, ((loaded[i][j] ? 0x78 : 0x48) << 24) | info.color);
                 }
                 if (cell >= 5 && loaded[i][j]) {
                     context.fill(x0, y0, x1, y0 + 1, 0x18ffffff);

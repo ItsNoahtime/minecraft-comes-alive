@@ -85,24 +85,16 @@ public class PartyTally {
         return letter + "+" + percent;
     }
 
-    /**
-     * Red <-> purple <-> blue, desaturated toward gray when independents dominate.
-     */
+    /** Strong red/blue partisan scale. Balanced areas are neutral gray; no purple midpoint. */
     public int getColor(int alpha) {
-        if (total() == 0) {
-            return (alpha << 24) | 0x707070;
-        }
+        if (total() == 0) return (alpha << 24) | 0x777777;
         float lean = getLean();
-        float t = (lean + 1.0f) * 0.5f;
-        int r = (int) (212 + (59 - 212) * t);
-        int g = (int) (59 + (111 - 59) * t);
-        int b = (int) (59 + (212 - 59) * t);
-
-        float gray = independents / (float) total();
-        r = (int) (r + (150 - r) * gray * 0.7f);
-        g = (int) (g + (143 - g) * gray * 0.7f);
-        b = (int) (b + (176 - b) * gray * 0.7f);
-
+        float strength = Math.abs(lean);
+        int neutral = 0x858585;
+        int target = lean >= 0 ? 0x1769E0 : 0xD83A3A;
+        int r = (int) (((neutral >> 16) & 255) + ((((target >> 16) & 255) - ((neutral >> 16) & 255)) * strength));
+        int g = (int) (((neutral >> 8) & 255) + ((((target >> 8) & 255) - ((neutral >> 8) & 255)) * strength));
+        int b = (int) ((neutral & 255) + (((target & 255) - (neutral & 255)) * strength));
         return (alpha << 24) | (r << 16) | (g << 8) | b;
     }
 }

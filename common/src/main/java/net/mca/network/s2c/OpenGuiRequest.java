@@ -40,6 +40,7 @@ public class OpenGuiRequest implements Message {
         BABY_NAME,
         WHISTLE,
         BLUEPRINT,
+        COUNTRY_MAP,
         INTERACT,
         VILLAGER_EDITOR,
         LIMITED_VILLAGER_EDITOR,

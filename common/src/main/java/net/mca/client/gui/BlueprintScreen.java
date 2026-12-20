@@ -297,12 +297,8 @@ public class BlueprintScreen extends ExtendedScreen {
 
                 break;
             case "politics":
-                // refresh the district map every time the page is opened
+                // State boundaries are edited from the enchanted Country Map item now.
                 NetworkHandler.sendToServer(new GetGridDistrictsRequest());
-                addDrawableChild(new ButtonWidget(30, 5, 90, 20, Text.translatable("gui.politics.drawstates"), b -> {
-                    assert client != null;
-                    client.setScreen(new StateMapScreen());
-                }));
                 break;
             case "rank":
                 break;

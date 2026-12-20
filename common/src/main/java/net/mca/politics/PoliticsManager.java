@@ -51,6 +51,8 @@ public class PoliticsManager extends PersistentState {
     /** Drawn counties, and which county owns each chunk. */
     private final Map<Integer, County> counties = new HashMap<>();
     private final Map<Long, Integer> countyOwner = new HashMap<>();
+    /** World-persistent fog-of-war exploration, stored as packed chunk coordinates. */
+    private final Set<Long> exploredChunks = new HashSet<>();
     private final Map<UUID, Integer> lastBorderCounty = new HashMap<>();
     private int lastCountyId = 0;
 
@@ -81,6 +83,7 @@ public class PoliticsManager extends PersistentState {
             PoliticalState state = new PoliticalState(list.getCompound(i));
             states.put(state.id, state);
         }
+        for (long key : nbt.getLongArray("exploredChunks")) exploredChunks.add(key);
         lastCountyId = nbt.getInt("lastCountyId");
         NbtList countyList = nbt.getList("counties", NbtElement.COMPOUND_TYPE);
         for (int i = 0; i < countyList.size(); i++) {
@@ -94,6 +97,10 @@ public class PoliticsManager extends PersistentState {
     public NbtCompound writeNbt(NbtCompound nbt) {
         nbt.putInt("lastStateId", lastStateId);
         nbt.putInt("lastCountyId", lastCountyId);
+        long[] explored = new long[exploredChunks.size()];
+        int exploredIndex = 0;
+        for (long key : exploredChunks) explored[exploredIndex++] = key;
+        nbt.putLongArray("exploredChunks", explored);
         NbtList countyList = new NbtList();
         counties.values().forEach(c -> countyList.add(c.save()));
         nbt.put("counties", countyList);
@@ -408,6 +415,11 @@ public class PoliticsManager extends PersistentState {
         }
         if (world.getTime() % 20 == 0) {
             checkBorders();
+            boolean explorationChanged = false;
+            for (ServerPlayerEntity player : world.getPlayers()) {
+                if (exploredChunks.add(StateMapData.key(player.getChunkPos().x, player.getChunkPos().z))) explorationChanged = true;
+            }
+            if (explorationChanged) markDirty();
         }
         if (world.getTime() % REFRESH_INTERVAL != 0) {
             return;
@@ -587,9 +599,8 @@ public class PoliticsManager extends PersistentState {
             for (int dz = -radius; dz <= radius; dz++) {
                 long key = StateMapData.key(centerX + dx, centerZ + dz);
                 Integer owner = countyOwner.get(key);
-                if (owner != null) {
-                    data.countyOwners.put(key, owner);
-                }
+                if (owner != null) data.countyOwners.put(key, owner);
+                if (exploredChunks.contains(key)) data.explored.add(key);
             }
         }
         for (Village village : VillageManager.get(world)) {
@@ -782,6 +793,9 @@ public class PoliticsManager extends PersistentState {
                     parts.add(Text.translatable("politics.border.enter", to.name));
                 } else if (from != null) {
                     parts.add(Text.translatable("politics.border.leave", from.name));
+                }
+                if (to != null && to.governor != null && was != now) {
+                    parts.add(Text.literal("Governor: " + to.governor.name()));
                 }
             }
 

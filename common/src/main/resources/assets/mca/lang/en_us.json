@@ -98,6 +98,8 @@
   "item.mca.book_cult_2": "The Sirbens III",
   "item.mca.book_cult_ancient": "The Ancient Sirbens",
   "item.mca.letter": "Letter",
+  "item.mca.country_map": "Country Map",
+  "item.mca.country_map.tooltip": "Right-click to explore terrain and edit state and county borders",
   "item.mca.blueprint": "Blueprint",
   "item.mca.blueprint.tooltip": "Right-click to manage the village you are currently in",
   "item.mca.potion_of_feminity": "Potion of Feminity",

@@ -46,6 +46,9 @@ public class ClientInteractionManagerImpl implements ClientInteractionManager {
             case BLUEPRINT:
                 client.setScreen(new BlueprintScreen());
                 break;
+            case COUNTRY_MAP:
+                client.setScreen(new StateMapScreen());
+                break;
             case INTERACT:
                 if (client.player != null) {
                     ItemStack item = client.player.getStackInHand(Hand.MAIN_HAND);
