@@ -1,0 +1,12 @@
+{
+  "color": "ffe0a030",
+  "visible": true,
+  "priority": 2,
+  "blocks": {
+    "minecraft:brewing_stand": 2,
+    "minecraft:barrel": 3,
+    "minecraft:cauldron": 1
+  },
+  "iconU": 9,
+  "iconV": 3
+}

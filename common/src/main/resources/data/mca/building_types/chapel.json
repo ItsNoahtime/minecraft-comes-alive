@@ -1,0 +1,12 @@
+{
+  "color": "ff8a6fb0",
+  "visible": true,
+  "priority": 2,
+  "blocks": {
+    "minecraft:bell": 1,
+    "#minecraft:candles": 3,
+    "minecraft:lectern": 1
+  },
+  "iconU": 5,
+  "iconV": 3
+}

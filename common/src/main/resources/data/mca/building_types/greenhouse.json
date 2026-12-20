@@ -1,0 +1,12 @@
+{
+  "color": "ff7fd08a",
+  "visible": true,
+  "priority": 2,
+  "blocks": {
+    "minecraft:farmland": 4,
+    "#minecraft:flowers": 3,
+    "minecraft:composter": 1
+  },
+  "iconU": 8,
+  "iconV": 3
+}

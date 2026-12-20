@@ -1,0 +1,12 @@
+{
+  "color": "ff3f8f4a",
+  "visible": true,
+  "priority": 2,
+  "blocks": {
+    "minecraft:lectern": 1,
+    "minecraft:bookshelf": 3,
+    "minecraft:flower_pot": 1
+  },
+  "iconU": 4,
+  "iconV": 3
+}

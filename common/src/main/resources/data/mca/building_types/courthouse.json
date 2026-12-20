@@ -1,0 +1,12 @@
+{
+  "color": "ffc8c8d8",
+  "visible": true,
+  "priority": 2,
+  "blocks": {
+    "minecraft:lectern": 1,
+    "minecraft:bookshelf": 4,
+    "#minecraft:banners": 1
+  },
+  "iconU": 3,
+  "iconV": 3
+}

@@ -1,0 +1,12 @@
+{
+  "color": "ff9a7a50",
+  "visible": true,
+  "priority": 2,
+  "blocks": {
+    "minecraft:hay_block": 2,
+    "#minecraft:fence_gates": 1,
+    "minecraft:cauldron": 1
+  },
+  "iconU": 6,
+  "iconV": 3
+}

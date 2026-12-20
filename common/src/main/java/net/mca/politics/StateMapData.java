@@ -1,0 +1,94 @@
+package net.mca.politics;
+
+import java.io.Serial;
+import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.HashMap;
+
+/**
+ * What the state-drawing screen needs: every state, which chunks around the player belong to which state,
+ * and the towns nearby for orientation.
+ */
+public class StateMapData implements Serializable {
+    @Serial
+    private static final long serialVersionUID = 1L;
+
+    public static class StateInfo implements Serializable {
+        @Serial
+        private static final long serialVersionUID = 1L;
+        public final int id;
+        public final String name;
+        public final int color;
+        public final boolean drawn;
+        public final int villages;
+
+        public StateInfo(int id, String name, int color, boolean drawn, int villages) {
+            this.id = id;
+            this.name = name;
+            this.color = color;
+            this.drawn = drawn;
+            this.villages = villages;
+        }
+    }
+
+    public static class TownInfo implements Serializable {
+        @Serial
+        private static final long serialVersionUID = 1L;
+        public final String name;
+        public final int x;
+        public final int z;
+
+        public TownInfo(String name, int x, int z) {
+            this.name = name;
+            this.x = x;
+            this.z = z;
+        }
+    }
+
+    public final int centerChunkX;
+    public final int centerChunkZ;
+    public final int radius;
+    public final ArrayList<StateInfo> states = new ArrayList<>();
+    public final ArrayList<TownInfo> towns = new ArrayList<>();
+    /** Chunk key to state id, only for chunks that belong to a drawn state. */
+    public final HashMap<Long, Integer> owners = new HashMap<>();
+    /** Counties are a second, independent layer. Their "villages" field counts the villages inside. */
+    public final ArrayList<StateInfo> counties = new ArrayList<>();
+    public final HashMap<Long, Integer> countyOwners = new HashMap<>();
+
+    public StateMapData(int centerChunkX, int centerChunkZ, int radius) {
+        this.centerChunkX = centerChunkX;
+        this.centerChunkZ = centerChunkZ;
+        this.radius = radius;
+    }
+
+    public static long key(int chunkX, int chunkZ) {
+        return ((long) chunkX << 32) | (chunkZ & 0xFFFFFFFFL);
+    }
+
+    public static int chunkX(long key) {
+        return (int) (key >> 32);
+    }
+
+    public static int chunkZ(long key) {
+        return (int) key;
+    }
+
+    public StateInfo getCounty(int id) {
+        for (StateInfo county : counties) {
+            if (county.id == id) {
+                return county;
+            }
+        }
+        return null;
+    }
+
+    public StateInfo get(int id) {
+        for (StateInfo state : states) {
+            if (state.id == id) {
+                return state;
+            }
+        }
+        return null;
+    }
+}
