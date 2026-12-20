@@ -146,7 +146,15 @@ public class AdminCommand {
     private static int manageLaw(CommandContext<ServerCommandSource> ctx) {
         String action = StringArgumentType.getString(ctx, "action").toLowerCase(Locale.ROOT);
         int id = IntegerArgumentType.getInteger(ctx, "state");
-        String name = ctx.getArguments().containsKey("name") ? StringArgumentType.getString(ctx, "name").trim() : "";
+        // Brigadier CommandContext does not expose a getArguments() map. The
+        // "name" argument is intentionally optional for the "list" action,
+        // so read it defensively when the nested greedy-string node is present.
+        String name = "";
+        try {
+            name = StringArgumentType.getString(ctx, "name").trim();
+        } catch (IllegalArgumentException ignored) {
+            // No name argument was supplied; valid for "law list <state>".
+        }
         PoliticalState state = PoliticsManager.get(ctx.getSource().getWorld()).getStates().stream().filter(s -> s.id == id).findFirst().orElse(null);
         if (state == null) { fail("Unknown political state.", ctx); return 0; }
         if (action.equals("propose") && !name.isBlank()) {
@@ -164,7 +172,7 @@ public class AdminCommand {
             success(state.name + " active laws: " + String.join("; ", state.activeLaws), ctx);
             success(state.name + " pending proposals: " + String.join("; ", state.proposedLaws), ctx); return 1;
         }
-        fail("Use law list <state> <placeholder>, propose <state> <name>, pass <state> <exact name>, or repeal <state> <exact name>.", ctx);
+        fail("Use law list <state>, propose <state> <name>, pass <state> <exact name>, or repeal <state> <exact name>.", ctx);
         return 0;
     }
 
