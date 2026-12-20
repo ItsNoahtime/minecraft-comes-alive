@@ -176,16 +176,7 @@ public class PoliticsManager extends PersistentState {
                             + previous.charAt(0) + previous.substring(1).toLowerCase(Locale.ROOT) + " to "
                             + party.charAt(0) + party.substring(1).toLowerCase(Locale.ROOT) + "! "
                             + entry.getValue().name() + " takes the seat.";
-                    PartyTally electorate = new PartyTally();
-        for (int villageId : state.villageIds) {
-            Village village = villages.stream().filter(v -> v.getId() == villageId).findFirst().orElse(null);
-            if (village == null) continue;
-            village.getResidentPolitics().values().stream().filter(ResidentPolitics::adult).forEach(r -> electorate.add(r.party()));
-        }
-        String reported = "Electorate affiliation (not ballots): D " + electorate.democrats + ", R " + electorate.republicans + ", I " + electorate.independents + ". " + text;
-        state.latestElectionResults.put("statewide", reported);
-        text = reported;
-        state.recentPoliticalEvents.add(0, text);
+                    state.recentPoliticalEvents.add(0, text);
                     while (state.recentPoliticalEvents.size() > 8) state.recentPoliticalEvents.remove(state.recentPoliticalEvents.size() - 1);
                     announceAll("politics.event.news", text);
                 }
