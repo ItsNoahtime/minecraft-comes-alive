@@ -48,12 +48,12 @@ jobs:
             !fabric/build/libs/*-javadoc.jar
           if-no-files-found: error
 
-      - name: Upload NeoForge jars
+      - name: Upload Forge jars
         uses: actions/upload-artifact@v7
         with:
-          name: mca-neoforge-${{ steps.versions.outputs.minecraft_version }}
+          name: mca-forge-${{ steps.versions.outputs.minecraft_version }}
           path: |
-            neoforge/build/libs/*.jar
-            !neoforge/build/libs/*-sources.jar
-            !neoforge/build/libs/*-javadoc.jar
+            forge/build/libs/*.jar
+            !forge/build/libs/*-sources.jar
+            !forge/build/libs/*-javadoc.jar
           if-no-files-found: error
