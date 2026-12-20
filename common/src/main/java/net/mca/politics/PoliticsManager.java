@@ -76,6 +76,29 @@ public class PoliticsManager extends PersistentState {
         return states.values();
     }
 
+    /** Administrator-triggered election. Uses the same candidate and voter rules as scheduled elections. */
+    public void runAdministratorElection() {
+        VillageManager manager = VillageManager.get(world);
+        Map<Integer, Village> active = new HashMap<>();
+        for (Village village : manager) if (village.isVillage()) active.put(village.getId(), village);
+        long day = world.getTimeOfDay() / DAY;
+        for (PoliticalState state : states.values()) state.nextElectionDay = day;
+        for (Village village : active.values()) village.getPolitics().nextLocalElectionDay = day;
+        electStates(active, day);
+        electLocals(active, day);
+        refreshCaches(active);
+        markDirty();
+    }
+
+    /** Force the normal 28-day redistricting algorithm immediately for every formed state. */
+    public void redistrictNow() {
+        for (PoliticalState state : states.values()) {
+            assignDistricts(state);
+            state.nextRedistrictDay = world.getTimeOfDay() / DAY + REDISTRICT_INTERVAL_DAYS;
+        }
+        markDirty();
+    }
+
     // ------------------------------------------------------------------------------------------------------------
     // Ticking
     // ------------------------------------------------------------------------------------------------------------

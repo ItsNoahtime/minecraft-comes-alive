@@ -11,6 +11,7 @@ import net.mca.entity.EntitiesMCA;
 import net.mca.entity.VillagerEntityMCA;
 import net.mca.entity.ai.relationship.RelationshipState;
 import net.mca.item.BabyItem;
+import net.mca.politics.*;
 import net.mca.server.SpawnQueue;
 import net.mca.server.world.data.*;
 import net.minecraft.command.argument.UuidArgumentType;
@@ -60,8 +61,50 @@ public class AdminCommand {
                 .then(register("convertVanillaVillagers").then(CommandManager.argument("radius", IntegerArgumentType.integer()).executes(AdminCommand::convertVanillaVillagers)))
                 .then(register("removeVillage").then(CommandManager.argument("name", StringArgumentType.string()).executes(AdminCommand::removeVillage)))
                 .then(register("buildingProcessingRate").then(CommandManager.argument("cooldown", IntegerArgumentType.integer()).executes(AdminCommand::buildingProcessingRate)))
+                .then(register("election", AdminCommand::runPoliticsElection))
+                .then(register("redistrict", AdminCommand::redistrictPolitics))
+                .then(register("officialsToTown", AdminCommand::bringOfficialsToTown))
                 .requires((serverCommandSource) -> serverCommandSource.hasPermissionLevel(2))
         );
+    }
+
+    private static int runPoliticsElection(CommandContext<ServerCommandSource> ctx) {
+        PoliticsManager.get(ctx.getSource().getWorld()).runAdministratorElection();
+        success("Forced local and state elections. Results use the current resident party and conviction data.", ctx);
+        return 1;
+    }
+
+    private static int redistrictPolitics(CommandContext<ServerCommandSource> ctx) {
+        PoliticsManager.get(ctx.getSource().getWorld()).redistrictNow();
+        success("Redistricted all formed states using the automatic population-based allocation.", ctx);
+        return 1;
+    }
+
+    private static int bringOfficialsToTown(CommandContext<ServerCommandSource> ctx) {
+        ServerPlayerEntity player = ctx.getSource().getPlayer();
+        if (player == null) return 0;
+        ServerWorld world = ctx.getSource().getWorld();
+        Set<UUID> ids = new HashSet<>();
+        for (PoliticalState state : PoliticsManager.get(world).getStates()) {
+            if (state.governor != null) ids.add(state.governor.id());
+            state.senators.forEach(o -> ids.add(o.id()));
+            state.representatives.values().forEach(o -> ids.add(o.id()));
+        }
+        for (Village village : VillageManager.get(world)) {
+            Official local = village.getPolitics().local;
+            if (local != null) ids.add(local.id());
+        }
+        int moved = 0;
+        for (UUID id : ids) {
+            Entity official = world.getEntity(id);
+            if (official != null && official != player) {
+                official.teleport(world, player.getX() + 1.5 + (moved % 3), player.getY(), player.getZ() + 1.5,
+                        Set.of(), official.getYaw(), official.getPitch());
+                moved++;
+            }
+        }
+        success("Moved " + moved + " currently loaded elected official(s) to your position. Unloaded officials were left untouched.", ctx);
+        return moved;
     }
 
     private static int listVillages(CommandContext<ServerCommandSource> ctx) {
@@ -341,6 +384,9 @@ public class AdminCommand {
         sendMessage(player, WHITE + " /mca-admin clearLoadedVillagers " + GOLD + " - Clear all loaded villagers. " + RED + "(IRREVERSIBLE)");
         sendMessage(player, WHITE + " /mca-admin restoreClearedVillagers " + GOLD + " - Restores cleared villagers. ");
 
+        sendMessage(player, WHITE + " /mca-admin election " + GOLD + " - Run local and state elections immediately.");
+        sendMessage(player, WHITE + " /mca-admin redistrict " + GOLD + " - Force the normal population-based redistricting algorithm.");
+        sendMessage(player, WHITE + " /mca-admin officialsToTown " + GOLD + " - Bring loaded elected officials to your position.");
         sendMessage(player, WHITE + " /mca-admin listVillages " + GOLD + " - Prints a list of all villages.");
         sendMessage(player, WHITE + " /mca-admin removeVillage id" + GOLD + " - Removed a village with given ID.");
 
