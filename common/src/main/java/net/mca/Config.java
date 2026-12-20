@@ -144,6 +144,8 @@ public final class Config extends CommonConfig {
     //politics
     public boolean enablePolitics = true;
     public boolean politicsAnnouncements = true;
+    // when true, clusters of villages that are not inside a drawn state still form states by themselves
+    public boolean politicsAutoStates = true;
     // days between elections
     public int politicsElectionIntervalDays = 14;
     // villages closer than this (in blocks) can be part of the same state

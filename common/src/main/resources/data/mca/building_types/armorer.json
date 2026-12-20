@@ -1,8 +1,10 @@
 {
   "color": "ffaaaaaa",
-  "visible": false,
+  "visible": true,
   "priority": 1,
   "blocks": {
     "minecraft:blast_furnace": 1
-  }
+  },
+  "iconU": 5,
+  "iconV": 2
 }

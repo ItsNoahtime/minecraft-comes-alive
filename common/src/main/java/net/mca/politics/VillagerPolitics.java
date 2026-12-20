@@ -90,15 +90,17 @@ public class VillagerPolitics {
 
         if (office != Office.NONE && village != null) {
             boolean local = office == Office.MAYOR || office == Office.SUPERVISOR;
-            String place = local ? village.getName() : village.getPolitics().stateName;
+            String place = local ? village.getName() : office == Office.COUNTY_EXECUTIVE ? village.getPolitics().countyName : village.getPolitics().stateName;
             entity.sendChatMessage(player, "dialogue.politics.office." + office.name().toLowerCase(Locale.ROOT), place);
         }
 
         if (village != null) {
             PartyTally tally = village.tallyAll();
             if (tally.total() >= 3) {
-                float lean = tally.getLean();
-                String key = lean > 0.25f ? "democrat" : lean < -0.25f ? "republican" : "split";
+                // talk about whichever group has the most people, independents included
+                Party leader = tally.getLeader();
+                boolean clear = !tally.isTied() && tally.getLeadMargin() >= 0.1f;
+                String key = clear && leader == Party.DEMOCRAT ? "democrat" : clear && leader == Party.REPUBLICAN ? "republican" : "split";
                 entity.sendChatMessage(player, "dialogue.politics.village." + key, village.getName());
             }
         }

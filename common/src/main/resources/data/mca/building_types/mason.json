@@ -1,8 +1,10 @@
 {
   "color": "ffaaaaaa",
-  "visible": false,
+  "visible": true,
   "priority": 1,
   "blocks": {
     "minecraft:stonecutter": 1
-  }
+  },
+  "iconU": 10,
+  "iconV": 2
 }

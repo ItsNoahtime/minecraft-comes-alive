@@ -1,8 +1,10 @@
 {
   "color": "ffaaaaaa",
-  "visible": false,
+  "visible": true,
   "priority": 1,
   "blocks": {
     "minecraft:fletching_table": 1
-  }
+  },
+  "iconU": 8,
+  "iconV": 2
 }

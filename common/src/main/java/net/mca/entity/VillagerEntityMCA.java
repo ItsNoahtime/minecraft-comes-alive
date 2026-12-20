@@ -1423,7 +1423,7 @@ public class VillagerEntityMCA extends VillagerEntity implements VillagerLike<Vi
         } else if (this.age % 24000 == 7 && home.isPresent() && politics.getConviction() < 60
                    && random.nextFloat() < Config.getInstance().politicsPartyDriftChance) {
             Village village = home.get();
-            Party leader = village.tallyAll().getLeader();
+            Party leader = village.tallyAll().getPartisanLeader();
             // Dense settlements tend to favor more collective services; sparse settlements tend to
             // favor local control and lower taxes. Individual conviction and the local electorate
             // still matter, so this is a gradual nudge rather than a forced party assignment.

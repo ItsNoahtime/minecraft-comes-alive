@@ -19,6 +19,11 @@ public class VillagePolitics {
     public Official local = null;
     public long nextLocalElectionDay = 0;
 
+    // the drawn county this village lies in, if any
+    public int countyId = -1;
+    public String countyName = "";
+    public Official countyExecutive = null;
+
     // cached from the state, so the client can show it
     public Official governor = null;
     public List<Official> senators = new ArrayList<>();
@@ -42,6 +47,11 @@ public class VillagePolitics {
             localOffice = Office.MAYOR;
         }
         nextLocalElectionDay = nbt.getLong("nextLocalElectionDay");
+        countyId = nbt.contains("countyId") ? nbt.getInt("countyId") : -1;
+        countyName = nbt.getString("countyName");
+        if (nbt.contains("countyExecutive")) {
+            countyExecutive = Official.load(nbt.getCompound("countyExecutive"));
+        }
         if (nbt.contains("local")) {
             local = Official.load(nbt.getCompound("local"));
         }
@@ -71,6 +81,11 @@ public class VillagePolitics {
         nbt.putString("stateName", stateName);
         nbt.putInt("localOffice", localOffice.ordinal());
         nbt.putLong("nextLocalElectionDay", nextLocalElectionDay);
+        nbt.putInt("countyId", countyId);
+        nbt.putString("countyName", countyName);
+        if (countyExecutive != null) {
+            nbt.put("countyExecutive", countyExecutive.save());
+        }
         if (local != null) {
             nbt.put("local", local.save());
         }

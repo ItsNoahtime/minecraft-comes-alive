@@ -7,7 +7,7 @@ import net.minecraft.nbt.NbtList;
 import java.util.*;
 
 /**
- * A state: a group of nearby villages that elects a governor, two senators and representatives.
+ * A state: a group of nearby villages that elects a governor, two senators and one representative per district.
  */
 public class PoliticalState {
     public final int id;
@@ -16,10 +16,27 @@ public class PoliticalState {
     public Office localStyle = Office.MAYOR;
     public final List<Integer> villageIds = new ArrayList<>();
     public Official governor = null;
+    /** True for states the player drew on the map. They exist even with no villages and are never auto-merged. */
+    public boolean drawn = false;
+    /** RGB colour on the state map; 0 means "pick from the palette by id". */
+    public int color = 0;
+    /** Chunks that belong to this state, as packed keys (see StateMapData.key). */
+    public final Set<Long> territory = new HashSet<>();
+    public static final int[] PALETTE = {0xe34b4b, 0x477be5, 0xa34bd1, 0x54b64b, 0xe5ce3e, 0xe58a3e,
+            0x3ec9c9, 0xd14b9a, 0x8a8a8a, 0x7a5a3a, 0x5ab0e0, 0xa0d04a};
+
+    public int getColor() {
+        return color != 0 ? color : PALETTE[Math.floorMod(id, PALETTE.length)];
+    }
     public final List<Official> senators = new ArrayList<>();
     public final Map<Integer, Official> districtSenators = new HashMap<>();
     public final Map<Integer, Official> representatives = new HashMap<>();
     public final Map<Integer, Integer> villageDistricts = new HashMap<>();
+    /**
+     * Geographic centre (block x, z) of every district. A district is everything closer to its centre than to any
+     * other centre, so the map is a Voronoi diagram of these points and every village sits inside exactly one district.
+     */
+    public final Map<Integer, int[]> districtCenters = new HashMap<>();
     /** Fixed 16x16-block map cells keyed as "chunkX,chunkZ" -> district id. */
     public final Map<String, Integer> gridDistricts = new HashMap<>();
     /** Cells changed by the latest redistricting pass; clients can render these as flip boundaries. */
@@ -60,6 +77,11 @@ public class PoliticalState {
         if (nbt.contains("governor")) {
             governor = Official.load(nbt.getCompound("governor"));
         }
+        drawn = nbt.getBoolean("drawn");
+        color = nbt.getInt("color");
+        for (long chunk : nbt.getLongArray("territory")) {
+            territory.add(chunk);
+        }
         NbtList sen = nbt.getList("senators", NbtElement.COMPOUND_TYPE);
         for (int i = 0; i < sen.size(); i++) {
             Official official = Official.load(sen.getCompound(i));
@@ -78,6 +100,11 @@ public class PoliticalState {
         for (int i = 0; i < reps.size(); i++) {
             NbtCompound entry = reps.getCompound(i);
             representatives.put(entry.getInt("district"), Official.load(entry.getCompound("official")));
+        }
+        NbtList centers = nbt.getList("districtCenters", NbtElement.COMPOUND_TYPE);
+        for (int i = 0; i < centers.size(); i++) {
+            NbtCompound entry = centers.getCompound(i);
+            districtCenters.put(entry.getInt("district"), new int[]{entry.getInt("x"), entry.getInt("z")});
         }
         NbtCompound grid = nbt.getCompound("gridDistricts");
         for (String key : grid.getKeys()) gridDistricts.put(key, grid.getInt(key));
@@ -117,6 +144,9 @@ public class PoliticalState {
         if (governor != null) {
             nbt.put("governor", governor.save());
         }
+        nbt.putBoolean("drawn", drawn);
+        nbt.putInt("color", color);
+        nbt.putLongArray("territory", territory.stream().mapToLong(Long::longValue).toArray());
         NbtList sen = new NbtList();
         senators.forEach(s -> sen.add(s.save()));
         nbt.put("senators", sen);
@@ -139,6 +169,15 @@ public class PoliticalState {
         });
         nbt.put("representatives", reps);
 
+        NbtList centers = new NbtList();
+        districtCenters.forEach((district, xz) -> {
+            NbtCompound entry = new NbtCompound();
+            entry.putInt("district", district);
+            entry.putInt("x", xz[0]);
+            entry.putInt("z", xz[1]);
+            centers.add(entry);
+        });
+        nbt.put("districtCenters", centers);
         NbtCompound grid = new NbtCompound();
         gridDistricts.forEach(grid::putInt);
         nbt.put("gridDistricts", grid);
@@ -171,6 +210,6 @@ public class PoliticalState {
     }
 
     public int getDistrictCount() {
-        return Math.max(5, villageDistricts.values().stream().mapToInt(i -> i + 1).max().orElse(0));
+        return villageDistricts.values().stream().mapToInt(i -> i + 1).max().orElse(0);
     }
 }

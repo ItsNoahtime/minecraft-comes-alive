@@ -8,7 +8,8 @@ public enum Office {
     SUPERVISOR,
     GOVERNOR,
     REPRESENTATIVE,
-    SENATOR;
+    SENATOR,
+    COUNTY_EXECUTIVE;
 
     public static final Office[] VALUES = values();
 

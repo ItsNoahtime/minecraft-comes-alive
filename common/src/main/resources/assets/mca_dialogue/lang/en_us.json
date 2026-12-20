@@ -1613,6 +1613,8 @@
   "dialogue.politics.office.governor/2": "Governor of %1$s, that's me. It's a lot of roads, a lot of villages and a lot of opinions.",
   "dialogue.politics.office.senator/1": "I'm a senator for %1$s. Two of us speak for the whole state.",
   "dialogue.politics.office.senator/2": "Senator for %1$s here. Every vote counts, especially the close ones.",
+  "dialogue.politics.office.county_executive/1": "I'm the executive of %1$s County. Roads, wells and fences, that's my beat.",
+  "dialogue.politics.office.county_executive/2": "County executive of %1$s here. The villages in my county keep me busy.",
   "dialogue.politics.office.representative/1": "I represent %1$s in the House of Representatives.",
   "dialogue.politics.office.representative/2": "As a representative of %1$s, I speak for the villages in my district.",
   "dialogue.politics.village.democrat/1": "Most folks in %1$s vote Democrat, but we still argue about everything.",

@@ -87,7 +87,7 @@ public class AdminCommand {
 
     private static int redistrictPolitics(CommandContext<ServerCommandSource> ctx) {
         PoliticsManager.get(ctx.getSource().getWorld()).redistrictNow();
-        success("Redistricted all formed states using the automatic population-based allocation.", ctx);
+        success("Redistricted all formed states using the automatic geographic allocation.", ctx);
         return 1;
     }
 
@@ -148,7 +148,9 @@ public class AdminCommand {
         for (PoliticalState state : PoliticsManager.get(ctx.getSource().getWorld()).getStates()) {
             success("State " + state.id + ": " + state.name + " | " + state.villageIds.size()
                     + " villages | " + state.activeLaws.size() + " active law(s) | "
-                    + (state.governor == null ? "no governor" : "Governor: " + state.governor.name()), ctx);
+                    + (state.governor == null ? "no governor" : "Governor: " + state.governor.name()) + " | "
+                    + state.representatives.size() + " of " + state.getDistrictCount() + " district seats filled | "
+                    + state.senators.size() + " senator(s)", ctx);
         }
         return 1;
     }
@@ -160,7 +162,7 @@ public class AdminCommand {
         int district = IntegerArgumentType.getInteger(ctx, "district");
         boolean ok = PoliticsManager.get(ctx.getSource().getWorld()).setGridDistrict(state, x, z, district);
         if (ok) success("Assigned 16x16 grid cell " + x + "," + z + " to district " + district + ".", ctx);
-        else fail("Unknown state or invalid district.", ctx);
+        else fail("Districts are now drawn automatically from where towns are, so they can no longer be painted by hand. Use /mca-admin redistrict to redraw them.", ctx);
         return ok ? 1 : 0;
     }
 
@@ -481,11 +483,11 @@ public class AdminCommand {
         sendMessage(player, WHITE + " /mca-admin restoreClearedVillagers " + GOLD + " - Restores cleared villagers. ");
 
         sendMessage(player, WHITE + " /mca-admin election " + GOLD + " - Run local and state elections immediately.");
-        sendMessage(player, WHITE + " /mca-admin redistrict " + GOLD + " - Force the normal population-based redistricting algorithm.");
+        sendMessage(player, WHITE + " /mca-admin redistrict " + GOLD + " - Redraw all districts from current town locations and populations.");
         sendMessage(player, WHITE + " /mca-admin officialsToTown " + GOLD + " - Bring loaded elected officials to your position.");
         sendMessage(player, WHITE + " /mca-admin rally " + GOLD + " - Have the nearest town's mayor/governor hold a rally.");
-        sendMessage(player, WHITE + " /mca-admin states " + GOLD + " - List state IDs, elected governors, and active law counts.");
-        sendMessage(player, WHITE + " /mca-admin gridDistrict state chunkX chunkZ district " + GOLD + " - Assign a snapped 16x16 grid cell.");
+        sendMessage(player, WHITE + " /mca-admin states " + GOLD + " - List state IDs, governors, district seats, senators, and active law counts.");
+        sendMessage(player, WHITE + " /mca-admin gridDistrict state chunkX chunkZ district " + GOLD + " - (Disabled: districts are automatic now.)");
         sendMessage(player, WHITE + " /mca-admin law list stateId " + GOLD + " - View laws; use propose/pass/repeal with a law name.");
         sendMessage(player, WHITE + " /mca-admin listVillages " + GOLD + " - Prints a list of all villages.");
         sendMessage(player, WHITE + " /mca-admin removeVillage id" + GOLD + " - Removed a village with given ID.");

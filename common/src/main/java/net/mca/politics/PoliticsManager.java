@@ -12,6 +12,7 @@ import net.minecraft.nbt.NbtList;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
 import net.minecraft.util.math.Vec3i;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -29,8 +30,11 @@ import java.util.stream.Collectors;
 public class PoliticsManager extends PersistentState {
     private static final long DAY = 24000L;
     private static final int REFRESH_INTERVAL = 200;
-    private static final int MIN_DISTRICTS = 5;
+    /** Roughly how many residents one district should hold. Small enough that small states still get real districts. */
+    private static final int TARGET_DISTRICT_POPULATION = 40;
     private static final int MAX_DISTRICTS = 100;
+    /** Every state sends two senators, elected by the whole state. */
+    private static final int SENATE_SEATS = 2;
     private static final long REDISTRICT_INTERVAL_DAYS = 28;
 
     private static final String[] STATE_NAMES = {
@@ -40,6 +44,20 @@ public class PoliticsManager extends PersistentState {
     };
 
     private final Map<Integer, PoliticalState> states = new HashMap<>();
+    /** Chunk key to the drawn state that owns it. Rebuilt from the states' territories. */
+    private final Map<Long, Integer> chunkOwner = new HashMap<>();
+    /** The state each player was last seen in (-1 for none), to announce border crossings. */
+    private final Map<UUID, Integer> lastBorderState = new HashMap<>();
+    /** Drawn counties, and which county owns each chunk. */
+    private final Map<Integer, County> counties = new HashMap<>();
+    private final Map<Long, Integer> countyOwner = new HashMap<>();
+    private final Map<UUID, Integer> lastBorderCounty = new HashMap<>();
+    private int lastCountyId = 0;
+
+    private static final String[] COUNTY_NAMES = {
+            "Fox", "Maple", "Granite", "Willow", "Copper", "Raven", "Amber", "Cedar", "Harbor", "Lantern", "Marlow", "Briar",
+            "Thistle", "Falcon", "Hollow", "Juniper", "Quartz", "Sable", "Tamarack", "Wren"
+    };
     private int lastStateId = 0;
     private final ServerWorld world;
 
@@ -63,11 +81,22 @@ public class PoliticsManager extends PersistentState {
             PoliticalState state = new PoliticalState(list.getCompound(i));
             states.put(state.id, state);
         }
+        lastCountyId = nbt.getInt("lastCountyId");
+        NbtList countyList = nbt.getList("counties", NbtElement.COMPOUND_TYPE);
+        for (int i = 0; i < countyList.size(); i++) {
+            County county = new County(countyList.getCompound(i));
+            counties.put(county.id, county);
+        }
+        rebuildOwners();
     }
 
     @Override
     public NbtCompound writeNbt(NbtCompound nbt) {
         nbt.putInt("lastStateId", lastStateId);
+        nbt.putInt("lastCountyId", lastCountyId);
+        NbtList countyList = new NbtList();
+        counties.values().forEach(c -> countyList.add(c.save()));
+        nbt.put("counties", countyList);
         NbtList list = new NbtList();
         states.values().forEach(s -> list.add(s.save()));
         nbt.put("states", list);
@@ -80,13 +109,13 @@ public class PoliticsManager extends PersistentState {
 
     /** Administrator-triggered election. Uses the same candidate and voter rules as scheduled elections. */
     public void runAdministratorElection() {
-        VillageManager manager = VillageManager.get(world);
-        Map<Integer, Village> active = new HashMap<>();
-        for (Village village : manager) if (village.isVillage()) active.put(village.getId(), village);
+        Map<Integer, Village> active = activeVillages();
         long day = world.getTimeOfDay() / DAY;
         for (PoliticalState state : states.values()) state.nextElectionDay = day;
         for (Village village : active.values()) village.getPolitics().nextLocalElectionDay = day;
+        claimVillagesByCounty(active);
         electStates(active, day);
+        electCounties(active, day);
         electLocals(active, day);
         refreshDistrictLeans(active);
         refreshCaches(active);
@@ -97,17 +126,36 @@ public class PoliticsManager extends PersistentState {
     }
 
 
-    /** Re-evaluate each painted grid cell against its elected district representative.
-     * Cells whose controlling party changed since the previous election are retained as flip lines. */
+    private Map<Integer, Village> activeVillages() {
+        Map<Integer, Village> active = new HashMap<>();
+        for (Village village : VillageManager.get(world)) {
+            if (village.isVillage()) {
+                active.put(village.getId(), village);
+            }
+        }
+        return active;
+    }
+
+    /**
+     * Compares each district's current representative with the party that held the seat before. A change is a
+     * "flip": it is announced once and the district is outlined in gold on the politics map until the next redistricting.
+     */
     private void refreshGridPartyControl() {
         for (PoliticalState state : states.values()) {
-            for (Map.Entry<String, Integer> cell : state.gridDistricts.entrySet()) {
-                Official representative = state.representatives.get(cell.getValue());
-                if (representative == null) representative = state.districtSenators.get(cell.getValue());
-                if (representative == null) continue;
-                String party = representative.party().name();
-                String previous = state.gridPartyControl.put(cell.getKey(), party);
-                if (previous != null && !previous.equals(party)) state.flippedGridCells.add(cell.getKey());
+            for (Map.Entry<Integer, Official> entry : state.representatives.entrySet()) {
+                String key = "district:" + entry.getKey();
+                String party = entry.getValue().party().name();
+                String previous = state.gridPartyControl.put(key, party);
+                if (previous != null && !previous.equals(party)) {
+                    state.flippedGridCells.add(key);
+                    String text = state.name + ": District " + (entry.getKey() + 1) + " flipped from "
+                            + previous.charAt(0) + previous.substring(1).toLowerCase(Locale.ROOT) + " to "
+                            + party.charAt(0) + party.substring(1).toLowerCase(Locale.ROOT) + "! "
+                            + entry.getValue().name() + " takes the seat.";
+                    state.recentPoliticalEvents.add(0, text);
+                    while (state.recentPoliticalEvents.size() > 8) state.recentPoliticalEvents.remove(state.recentPoliticalEvents.size() - 1);
+                    announceAll("politics.event.news", text);
+                }
             }
         }
     }
@@ -123,15 +171,9 @@ public class PoliticsManager extends PersistentState {
         return state == null ? Collections.emptySet() : new HashSet<>(state.flippedGridCells);
     }
 
-    /** Assign a fixed 16x16-block world grid cell to a district. Coordinates are chunk coordinates. */
+    /** Districts are drawn automatically from where villages are; they can no longer be painted by hand. */
     public boolean setGridDistrict(int stateId, int chunkX, int chunkZ, int district) {
-        PoliticalState state = states.get(stateId);
-        if (state == null || district < 0 || district >= MAX_DISTRICTS) return false;
-        String key = chunkX + "," + chunkZ;
-        Integer previous = state.gridDistricts.put(key, district);
-        if (previous != null && previous != district) state.flippedGridCells.add(key);
-        markDirty();
-        return true;
+        return false;
     }
 
     public boolean clearGridFlipHistory(int stateId) {
@@ -144,10 +186,14 @@ public class PoliticsManager extends PersistentState {
 
     /** Force the normal 28-day redistricting algorithm immediately for every formed state. */
     public void redistrictNow() {
+        Map<Integer, Village> active = activeVillages();
+        long day = world.getTimeOfDay() / DAY;
         for (PoliticalState state : states.values()) {
-            assignDistricts(state);
-            state.nextRedistrictDay = world.getTimeOfDay() / DAY + REDISTRICT_INTERVAL_DAYS;
+            redistrict(state, active);
+            state.nextRedistrictDay = day + REDISTRICT_INTERVAL_DAYS;
         }
+        refreshDistrictLeans(active);
+        refreshCaches(active);
         markDirty();
     }
 
@@ -179,37 +225,87 @@ public class PoliticsManager extends PersistentState {
         }
     }
 
-    /** Periodic political news. Events are deliberately abstract and non-graphic. */
+    private void adjustApproval(PoliticalState state, Official official, int delta) {
+        if (official == null) return;
+        state.officialApproval.compute(official.id().toString(), (id, a) -> Math.max(5, Math.min(100, (a == null ? 60 : a) + delta)));
+    }
+
+    private static String partyWord(Party party) {
+        return party == Party.DEMOCRAT ? "Democratic" : party == Party.REPUBLICAN ? "Republican" : "Independent";
+    }
+
+    /** Periodic political news. Events are deliberately lighthearted and non-graphic. */
     private void processPoliticalEvents(Map<Integer, Village> active, long day) {
         for (PoliticalState state : states.values()) {
             if (state.nextPoliticalEventDay == 0) state.nextPoliticalEventDay = day + 3 + world.random.nextInt(5);
             if (day < state.nextPoliticalEventDay) continue;
             state.nextPoliticalEventDay = day + 3 + world.random.nextInt(6);
+
+            List<Official> officials = new ArrayList<>(state.representatives.values());
+            officials.addAll(state.senators);
+            if (state.governor != null) officials.add(state.governor);
+            Official target = officials.isEmpty() ? null : officials.get(world.random.nextInt(officials.size()));
+            int districts = Math.max(1, state.getDistrictCount());
+            int district = world.random.nextInt(districts);
             int roll = world.random.nextInt(100);
             String event;
-            if (roll < 28) {
-                event = state.name + ": a public corruption allegation has become a political scandal.";
-                if (state.governor != null) state.officialApproval.compute(state.governor.id().toString(), (id, a) -> Math.max(5, (a == null ? 60 : a) - 12));
-                state.rallyMomentum.replaceAll((d, v) -> v - Math.signum(v) * 2.0f);
-            } else if (roll < 53) {
-                event = state.name + ": residents are reporting a rise in local crime; public safety is now a major issue.";
-                if (state.governor != null) state.officialApproval.compute(state.governor.id().toString(), (id, a) -> Math.max(5, (a == null ? 60 : a) - 6));
-            } else if (roll < 75) {
-                event = state.name + ": the governor has announced a statewide public rally, drawing residents from nearby communities.";
-                for (int district = 0; district < state.getDistrictCount(); district++) state.rallyMomentum.merge(district, 2.0f, Float::sum);
-                if (state.governor != null) state.officialApproval.compute(state.governor.id().toString(), (id, a) -> Math.min(100, (a == null ? 60 : a) + 4));
+            if (roll < 16) {
+                if (target != null) {
+                    event = state.name + ": " + target.name() + " is caught up in a corruption scandal. Their approval is sinking.";
+                    adjustApproval(state, target, -14);
+                } else {
+                    event = state.name + ": a public corruption allegation has become a political scandal.";
+                }
+            } else if (roll < 30) {
+                event = state.name + ": residents report a rise in local crime. Public safety is now the top issue.";
+                for (Official official : officials) adjustApproval(state, official, -4);
+            } else if (roll < 44) {
+                event = state.name + ": a statewide harvest festival fills the streets. Spirits are high and officials bask in the glow.";
+                for (Official official : officials) adjustApproval(state, official, 3);
+                for (int d = 0; d < districts; d++) state.rallyMomentum.merge(d, 1.5f, Float::sum);
+            } else if (roll < 56) {
+                event = state.name + ": a major public-works controversy dominates the news."
+                        + (target == null ? "" : " " + target.name() + " is in the hot seat.");
+                adjustApproval(state, target, -8);
+            } else if (roll < 70) {
+                Party favored = world.random.nextBoolean() ? Party.DEMOCRAT : Party.REPUBLICAN;
+                event = state.name + ": a beloved local figure endorsed the " + partyWord(favored) + " ticket in District " + (district + 1) + ".";
+                state.rallyMomentum.merge(district, favored == Party.DEMOCRAT ? 3.0f : -3.0f, Float::sum);
+            } else if (roll < 82) {
+                PartyTally poll = new PartyTally();
+                for (int villageId : state.villageIds) {
+                    Village village = active.get(villageId);
+                    if (village != null) poll.add(village.tallyAll());
+                }
+                if (poll.total() > 0) {
+                    event = state.name + ": a new poll puts Democrats at " + Math.round(100.0f * poll.democrats / poll.total())
+                            + "%, Republicans at " + Math.round(100.0f * poll.republicans / poll.total())
+                            + "% and independents at " + Math.round(100.0f * poll.independents / poll.total()) + "%.";
+                } else {
+                    event = state.name + ": pollsters report that nobody is answering their phones.";
+                }
+            } else if (roll < 88) {
+                event = state.name + ": a televised debate is held."
+                        + (target == null ? "" : " " + target.name() + " is widely seen as the winner.");
+                adjustApproval(state, target, 6);
             } else if (roll < 94) {
-                event = state.name + ": a major public-works controversy is dominating local news.";
-                if (state.governor != null) state.officialApproval.compute(state.governor.id().toString(), (id, a) -> Math.max(5, (a == null ? 60 : a) - 8));
-            } else if (state.governor != null) {
-                String name = state.governor.name();
-                // Abstract off-screen political killing: no method, weapon, or depiction is represented.
-                event = state.name + ": Governor " + name + " has died following a political security incident. A succession election is required.";
-                state.officialApproval.remove(state.governor.id().toString());
-                state.governor = null;
-                state.nextElectionDay = day;
+                if (state.governor != null) {
+                    event = state.name + ": Governor " + state.governor.name() + " delivers the state of the state address to a packed hall.";
+                    adjustApproval(state, state.governor, 5);
+                } else {
+                    event = state.name + ": residents wonder aloud why the governor's office is empty.";
+                }
             } else {
-                event = state.name + ": an attempted attack on a public official has been reported; security is increased.";
+                int tightest = -1;
+                float closest = Float.MAX_VALUE;
+                for (int d = 0; d < districts; d++) {
+                    float lean = Math.abs(state.districtLeans.getOrDefault(d, 0.0f));
+                    if (lean < closest) {
+                        closest = lean;
+                        tightest = d;
+                    }
+                }
+                event = state.name + ": District " + (tightest + 1) + " is the tightest race in the state. Both parties are pouring in volunteers.";
             }
             state.recentPoliticalEvents.add(0, event);
             while (state.recentPoliticalEvents.size() > 8) state.recentPoliticalEvents.remove(state.recentPoliticalEvents.size() - 1);
@@ -224,6 +320,8 @@ public class PoliticsManager extends PersistentState {
         Official speaker = local.local;
         PoliticalState state = states.get(local.stateId);
         if (speaker == null && state != null) speaker = state.governor;
+        if (speaker == null && state != null) speaker = state.representatives.get(local.district);
+        if (speaker == null && state != null && !state.senators.isEmpty()) speaker = state.senators.get(0);
         if (speaker == null) return 0;
         Vec3i center = village.getCenter();
         BlockPos target = new BlockPos(center.getX(), center.getY(), center.getZ());
@@ -246,6 +344,52 @@ public class PoliticsManager extends PersistentState {
         return crowd.size();
     }
 
+    /** Everything the client needs to draw the district map of a state. Null if the state does not exist. */
+    public DistrictMapData buildDistrictMap(int stateId) {
+        PoliticalState state = states.get(stateId);
+        if (state == null) {
+            return null;
+        }
+        VillageManager manager = VillageManager.get(world);
+        DistrictMapData data = new DistrictMapData(state.name);
+        Map<Integer, PartyTally> tallies = new HashMap<>();
+        Map<Integer, ArrayList<String>> townNames = new HashMap<>();
+        Map<UUID, String> homes = new HashMap<>();
+        for (int villageId : state.villageIds) {
+            Village village = manager.getOrEmpty(villageId).orElse(null);
+            if (village == null) {
+                continue;
+            }
+            int district = state.villageDistricts.getOrDefault(villageId, -1);
+            Vec3i center = village.getCenter();
+            data.towns.add(new DistrictMapData.Town(village.getName(), center.getX(), center.getZ(), village.getPopulation(), district));
+            for (UUID resident : village.getResidentPolitics().keySet()) {
+                homes.put(resident, village.getName());
+            }
+            if (district < 0) {
+                continue;
+            }
+            tallies.computeIfAbsent(district, ignored -> new PartyTally()).add(village.tallyAll());
+            townNames.computeIfAbsent(district, ignored -> new ArrayList<>()).add(village.getName());
+        }
+        for (int d = 0; d < state.getDistrictCount(); d++) {
+            int[] center = state.districtCenters.getOrDefault(d, new int[]{0, 0});
+            Official representative = state.representatives.get(d);
+            data.districts.add(new DistrictMapData.District(d, center[0], center[1],
+                    tallies.getOrDefault(d, new PartyTally()), state.flippedGridCells.contains("district:" + d),
+                    representative == null ? null : toPerson(representative, homes),
+                    townNames.getOrDefault(d, new ArrayList<>())));
+        }
+        for (Official senator : state.senators) {
+            data.senators.add(toPerson(senator, homes));
+        }
+        return data;
+    }
+
+    private static DistrictMapData.Person toPerson(Official official, Map<UUID, String> homes) {
+        return new DistrictMapData.Person(official.name(), official.party().name(), official.votePercent(), homes.getOrDefault(official.id(), "?"));
+    }
+
     public Map<Integer, Float> getDistrictLeans(int stateId) {
         PoliticalState state = states.get(stateId);
         return state == null ? Collections.emptyMap() : new HashMap<>(state.districtLeans);
@@ -259,7 +403,13 @@ public class PoliticsManager extends PersistentState {
      * Called every tick by the village manager, does real work only once in a while.
      */
     public void tick(VillageManager villages) {
-        if (!Config.getInstance().enablePolitics || world.getTime() % REFRESH_INTERVAL != 0) {
+        if (!Config.getInstance().enablePolitics) {
+            return;
+        }
+        if (world.getTime() % 20 == 0) {
+            checkBorders();
+        }
+        if (world.getTime() % REFRESH_INTERVAL != 0) {
             return;
         }
 
@@ -272,8 +422,12 @@ public class PoliticsManager extends PersistentState {
         }
 
         pruneStates(active);
+        claimVillagesByTerritory(active);
+        claimVillagesByCounty(active);
         formStates(active);
+        claimVillagesByCounty(active);
         electStates(active, day);
+        electCounties(active, day);
         electLocals(active, day);
         refreshDistrictLeans(active);
         refreshCaches(active);
@@ -317,13 +471,355 @@ public class PoliticsManager extends PersistentState {
     // States
     // ------------------------------------------------------------------------------------------------------------
 
+    // ------------------------------------------------------------------------------------------------------------
+    // Drawn states
+    // ------------------------------------------------------------------------------------------------------------
+
+    private void rebuildOwners() {
+        countyOwner.clear();
+        for (County county : counties.values()) {
+            for (long chunk : county.territory) {
+                countyOwner.put(chunk, county.id);
+            }
+        }
+        chunkOwner.clear();
+        for (PoliticalState state : states.values()) {
+            for (long chunk : state.territory) {
+                chunkOwner.put(chunk, state.id);
+            }
+        }
+    }
+
+    /** Creates an empty state that the player will draw onto the map. */
+    public PoliticalState createDrawnState(String name, int color) {
+        String cleaned = name == null ? "" : name.trim();
+        if (cleaned.length() > 24) {
+            cleaned = cleaned.substring(0, 24);
+        }
+        PoliticalState state = new PoliticalState(++lastStateId, cleaned.isEmpty() ? pickStateName() : cleaned);
+        state.drawn = true;
+        state.color = color & 0xFFFFFF;
+        state.localStyle = world.random.nextFloat() < Config.getInstance().politicsSupervisorChance
+                ? Office.SUPERVISOR : Office.MAYOR;
+        state.activeLaws.add("No Municipal Tax");
+        state.proposedLaws.add("Business Licensing");
+        state.proposedLaws.add("Community Safety Program");
+        state.proposedLaws.add("Public Works Program");
+        states.put(state.id, state);
+        markDirty();
+        return state;
+    }
+
+    /** Deletes a drawn state. Its villages are released and may join another state. */
+    public boolean deleteDrawnState(int stateId) {
+        PoliticalState state = states.get(stateId);
+        if (state == null || !state.drawn) {
+            return false;
+        }
+        states.remove(stateId);
+        rebuildOwners();
+        markDirty();
+        return true;
+    }
+
+    /**
+     * Paints (or erases) chunks. A chunk belongs to at most one drawn state, so painting takes it from its old owner.
+     * Returns how many chunks actually changed.
+     */
+    public int paintChunks(int stateId, long[] chunks, boolean erase) {
+        PoliticalState target = states.get(stateId);
+        if (!erase && (target == null || !target.drawn)) {
+            return 0;
+        }
+        int changed = 0;
+        for (long chunk : chunks) {
+            if (erase) {
+                Integer previous = chunkOwner.remove(chunk);
+                if (previous != null) {
+                    PoliticalState old = states.get(previous);
+                    if (old != null) old.territory.remove(chunk);
+                    changed++;
+                }
+            } else {
+                Integer previous = chunkOwner.put(chunk, stateId);
+                if (previous != null && previous == stateId) {
+                    continue;
+                }
+                if (previous != null) {
+                    PoliticalState old = states.get(previous);
+                    if (old != null) old.territory.remove(chunk);
+                }
+                target.territory.add(chunk);
+                changed++;
+            }
+        }
+        if (changed > 0) {
+            markDirty();
+        }
+        return changed;
+    }
+
+    /** What the state-drawing screen shows: all states, the drawn chunks around the player, and nearby towns. */
+    public StateMapData buildStateMap(ServerPlayerEntity player, int radius) {
+        int centerX = player.getChunkPos().x;
+        int centerZ = player.getChunkPos().z;
+        StateMapData data = new StateMapData(centerX, centerZ, radius);
+        for (PoliticalState state : states.values()) {
+            data.states.add(new StateMapData.StateInfo(state.id, state.name, state.getColor(), state.drawn, state.villageIds.size()));
+        }
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                long key = StateMapData.key(centerX + dx, centerZ + dz);
+                Integer owner = chunkOwner.get(key);
+                if (owner != null) {
+                    data.owners.put(key, owner);
+                }
+            }
+        }
+        Map<Integer, Integer> villagesInCounty = new HashMap<>();
+        for (Village village : VillageManager.get(world)) {
+            if (village.isVillage()) villagesInCounty.merge(village.getPolitics().countyId, 1, Integer::sum);
+        }
+        for (County county : counties.values()) {
+            data.counties.add(new StateMapData.StateInfo(county.id, county.name + " County", county.color, true, villagesInCounty.getOrDefault(county.id, 0)));
+        }
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                long key = StateMapData.key(centerX + dx, centerZ + dz);
+                Integer owner = countyOwner.get(key);
+                if (owner != null) {
+                    data.countyOwners.put(key, owner);
+                }
+            }
+        }
+        for (Village village : VillageManager.get(world)) {
+            if (!village.isVillage()) continue;
+            Vec3i c = village.getCenter();
+            if (Math.abs((c.getX() >> 4) - centerX) <= radius + 2 && Math.abs((c.getZ() >> 4) - centerZ) <= radius + 2) {
+                data.towns.add(new StateMapData.TownInfo(village.getName(), c.getX(), c.getZ()));
+            }
+        }
+        return data;
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Counties
+    // ------------------------------------------------------------------------------------------------------------
+
+    public County createCounty(String name, int color) {
+        String cleaned = name == null ? "" : name.trim();
+        if (cleaned.toLowerCase(Locale.ROOT).endsWith(" county")) {
+            cleaned = cleaned.substring(0, cleaned.length() - " county".length()).trim();
+        }
+        if (cleaned.length() > 20) {
+            cleaned = cleaned.substring(0, 20);
+        }
+        if (cleaned.isEmpty()) {
+            Set<String> used = counties.values().stream().map(c -> c.name).collect(Collectors.toSet());
+            List<String> pool = new ArrayList<>(Arrays.asList(COUNTY_NAMES));
+            pool.removeAll(used);
+            cleaned = pool.isEmpty() ? "County " + (lastCountyId + 1) : pool.get(world.random.nextInt(pool.size()));
+        }
+        County county = new County(++lastCountyId, cleaned, color & 0xFFFFFF);
+        counties.put(county.id, county);
+        markDirty();
+        return county;
+    }
+
+    public boolean deleteCounty(int countyId) {
+        if (counties.remove(countyId) == null) {
+            return false;
+        }
+        rebuildOwners();
+        markDirty();
+        return true;
+    }
+
+    public int paintCountyChunks(int countyId, long[] chunks, boolean erase) {
+        County target = counties.get(countyId);
+        if (!erase && target == null) {
+            return 0;
+        }
+        int changed = 0;
+        for (long chunk : chunks) {
+            if (erase) {
+                Integer previous = countyOwner.remove(chunk);
+                if (previous != null) {
+                    County old = counties.get(previous);
+                    if (old != null) old.territory.remove(chunk);
+                    changed++;
+                }
+            } else {
+                Integer previous = countyOwner.put(chunk, countyId);
+                if (previous != null && previous == countyId) {
+                    continue;
+                }
+                if (previous != null) {
+                    County old = counties.get(previous);
+                    if (old != null) old.territory.remove(chunk);
+                }
+                target.territory.add(chunk);
+                changed++;
+            }
+        }
+        if (changed > 0) {
+            markDirty();
+        }
+        return changed;
+    }
+
+    /** A village belongs to the county whose land holds its centre. */
+    private void claimVillagesByCounty(Map<Integer, Village> active) {
+        for (Village village : active.values()) {
+            VillagePolitics p = village.getPolitics();
+            Vec3i c = village.getCenter();
+            Integer owner = countyOwner.get(StateMapData.key(c.getX() >> 4, c.getZ() >> 4));
+            int id = owner == null ? -1 : owner;
+            County county = counties.get(id);
+            String name = county == null ? "" : county.name;
+            if (p.countyId != id || !p.countyName.equals(name)) {
+                p.countyId = id;
+                p.countyName = name;
+                if (county == null) p.countyExecutive = null;
+                village.markDirty();
+            }
+        }
+    }
+
+    private void electCounties(Map<Integer, Village> active, long day) {
+        for (County county : counties.values()) {
+            List<Village> members = active.values().stream().filter(v -> v.getPolitics().countyId == county.id).toList();
+            List<Voter> voters = adults(members);
+            Set<UUID> present = voters.stream().map(Voter::id).collect(Collectors.toSet());
+            if (county.executive != null && !present.contains(county.executive.id())) {
+                county.executive = null;
+            }
+            if (voters.isEmpty() || (county.executive != null && day < county.nextElectionDay)) {
+                continue;
+            }
+            Set<UUID> taken = new HashSet<>();
+            for (Village village : members) {
+                PoliticalState state = states.get(village.getPolitics().stateId);
+                if (state != null) taken.addAll(officeHolders(state));
+                if (village.getPolitics().local != null) taken.add(village.getPolitics().local.id());
+            }
+            Official elected = holdElection(Office.COUNTY_EXECUTIVE, voters, county.executive, taken);
+            if (elected != null) {
+                county.executive = elected;
+                county.nextElectionDay = day + Math.max(1, Config.getInstance().politicsElectionIntervalDays);
+                announceAll("politics.event.county_elected", elected.name(),
+                        Text.translatable(elected.party().getTranslationKey()), elected.votePercent(), county.name);
+            } else {
+                county.nextElectionDay = day + 1;
+            }
+        }
+    }
+
+    private void leaveState(PoliticalState state, Village village) {
+        state.villageIds.remove(Integer.valueOf(village.getId()));
+        state.villageDistricts.remove(village.getId());
+        VillagePolitics p = village.getPolitics();
+        p.stateId = -1;
+        p.stateName = "";
+        p.governor = null;
+        p.senators = new ArrayList<>();
+        p.representative = null;
+        p.district = -1;
+        village.markDirty();
+    }
+
+    /** A village whose centre lies inside a drawn state belongs to that state, whatever else would have happened. */
+    private void claimVillagesByTerritory(Map<Integer, Village> active) {
+        if (chunkOwner.isEmpty() && states.values().stream().noneMatch(s -> s.drawn)) {
+            return;
+        }
+        for (Village village : active.values()) {
+            VillagePolitics p = village.getPolitics();
+            Vec3i c = village.getCenter();
+            Integer owner = chunkOwner.get(StateMapData.key(c.getX() >> 4, c.getZ() >> 4));
+            PoliticalState current = states.get(p.stateId);
+            if (owner != null) {
+                PoliticalState target = states.get(owner);
+                if (target == null || target == current) continue;
+                if (current != null) leaveState(current, village);
+                joinState(target, village);
+            } else if (current != null && current.drawn) {
+                // the land under this village was erased from its state
+                leaveState(current, village);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------
+    // Border crossings
+    // ------------------------------------------------------------------------------------------------------------
+
+    /** The state a player is standing in: the drawn state owning their chunk, else the state of the town they are in. */
+    private int stateAt(ServerPlayerEntity player) {
+        Integer owner = chunkOwner.get(StateMapData.key(player.getChunkPos().x, player.getChunkPos().z));
+        if (owner != null && states.containsKey(owner)) {
+            return owner;
+        }
+        return VillageManager.get(world).findNearestVillage(player)
+                .map(v -> v.getPolitics().stateId)
+                .filter(states::containsKey)
+                .orElse(-1);
+    }
+
+    private void checkBorders() {
+        for (ServerPlayerEntity player : world.getPlayers()) {
+            List<net.minecraft.text.MutableText> parts = new ArrayList<>();
+
+            int now = stateAt(player);
+            Integer before = lastBorderState.put(player.getUuid(), now);
+            int was = before == null ? -1 : before;
+            if (was != now) {
+                PoliticalState from = states.get(was);
+                PoliticalState to = states.get(now);
+                if (from != null && to != null) {
+                    parts.add(Text.translatable("politics.border.cross", from.name, to.name));
+                } else if (to != null) {
+                    parts.add(Text.translatable("politics.border.enter", to.name));
+                } else if (from != null) {
+                    parts.add(Text.translatable("politics.border.leave", from.name));
+                }
+            }
+
+            Integer countyOwned = countyOwner.get(StateMapData.key(player.getChunkPos().x, player.getChunkPos().z));
+            int countyNow = countyOwned != null && counties.containsKey(countyOwned) ? countyOwned : -1;
+            Integer countyBefore = lastBorderCounty.put(player.getUuid(), countyNow);
+            int countyWas = countyBefore == null ? -1 : countyBefore;
+            if (countyWas != countyNow) {
+                County from = counties.get(countyWas);
+                County to = counties.get(countyNow);
+                if (from != null && to != null) {
+                    parts.add(Text.translatable("politics.border.county.cross", from.name, to.name));
+                } else if (to != null) {
+                    parts.add(Text.translatable("politics.border.county.enter", to.name));
+                } else if (from != null) {
+                    parts.add(Text.translatable("politics.border.county.leave", from.name));
+                }
+            }
+
+            if (parts.isEmpty()) {
+                continue;
+            }
+            net.minecraft.text.MutableText message = Text.literal("");
+            for (int i = 0; i < parts.size(); i++) {
+                if (i > 0) message.append(Text.literal("  |  "));
+                message.append(parts.get(i));
+            }
+            player.sendMessage(message.formatted(Formatting.GOLD), !Config.getInstance().showNotificationsAsChat);
+        }
+    }
+
     private void pruneStates(Map<Integer, Village> active) {
         Iterator<PoliticalState> it = states.values().iterator();
         while (it.hasNext()) {
             PoliticalState state = it.next();
             state.villageIds.removeIf(id -> !active.containsKey(id));
             state.villageDistricts.keySet().removeIf(id -> !state.villageIds.contains(id));
-            if (state.villageIds.isEmpty()) {
+            if (state.villageIds.isEmpty() && !state.drawn) {
                 it.remove();
             }
         }
@@ -351,6 +847,9 @@ public class PoliticsManager extends PersistentState {
     }
 
     private void formStates(Map<Integer, Village> active) {
+        if (!Config.getInstance().politicsAutoStates) {
+            return;
+        }
         int radius = Config.getInstance().politicsStateRadius;
         int minPop = Config.getInstance().politicsMinPopulation;
         int minVillages = Math.max(1, Config.getInstance().politicsMinVillagesPerState);
@@ -367,6 +866,7 @@ public class PoliticsManager extends PersistentState {
             PoliticalState best = null;
             double bestDistance = Double.MAX_VALUE;
             for (PoliticalState state : states.values()) {
+                if (state.drawn) continue; // drawn states only grow by drawing
                 for (int id : state.villageIds) {
                     Village other = active.get(id);
                     if (other != null) {
@@ -433,9 +933,7 @@ public class PoliticsManager extends PersistentState {
             p.local = null;
         }
         village.markDirty();
-        if (state.nextRedistrictDay == 0) {
-            assignDistricts(state);
-        }
+        // districts are redrawn on the next election pass, because the member list just changed
     }
 
     private String pickStateName() {
@@ -449,27 +947,163 @@ public class PoliticsManager extends PersistentState {
     }
 
     /**
-     * Initial / scheduled district allocation. A state starts with at least five districts;
-     * after its population passes each additional 1,000-resident threshold, another district is added.
-     * District assignment is deterministic so it does not reshuffle on every politics refresh.
+     * Draws the districts. Villages are grouped by where they are on the map (population-weighted k-means), so a
+     * district is a real neighbourhood of nearby towns rather than a random pile of them. Each group's centre becomes
+     * the district centre; the district on the map is everything closer to that centre than to any other.
+     *
+     * Every district is guaranteed at least one village, so no district is ever empty.
      */
-    private void assignDistricts(PoliticalState state) {
-        List<Integer> ids = new ArrayList<>(state.villageIds);
-        Collections.sort(ids);
-        int population = 0;
-        VillageManager manager = VillageManager.get(world);
-        for (int id : ids) {
-            population += manager.getOrEmpty(id).map(Village::getPopulation).orElse(0);
-        }
-        int districtCount = Math.max(MIN_DISTRICTS, (population + 999) / 1000);
-        districtCount = Math.min(MAX_DISTRICTS, districtCount);
+    private void assignDistricts(PoliticalState state, List<Village> members) {
         state.villageDistricts.clear();
-        for (int i = 0; i < ids.size(); i++) {
-            state.villageDistricts.put(ids.get(i), i % districtCount);
+        state.districtCenters.clear();
+        state.gridDistricts.clear();
+        if (members.isEmpty()) {
+            return;
         }
-        if (state.nextRedistrictDay == 0) {
-            state.nextRedistrictDay = world.getTimeOfDay() / DAY + REDISTRICT_INTERVAL_DAYS;
+
+        List<Village> villages = new ArrayList<>(members);
+        villages.sort(Comparator.comparingInt(Village::getId));
+        int n = villages.size();
+        double[] x = new double[n];
+        double[] z = new double[n];
+        double[] w = new double[n];
+        int population = 0;
+        for (int i = 0; i < n; i++) {
+            Vec3i c = villages.get(i).getCenter();
+            x[i] = c.getX();
+            z[i] = c.getZ();
+            int pop = villages.get(i).getPopulation();
+            w[i] = Math.max(1, pop);
+            population += pop;
         }
+
+        int k = (population + TARGET_DISTRICT_POPULATION - 1) / TARGET_DISTRICT_POPULATION;
+        k = Math.max(Math.min(2, n), k);
+        k = Math.min(Math.min(MAX_DISTRICTS, n), k);
+
+        // seed with the biggest village, then repeatedly the village farthest from every seed so far
+        double[] cx = new double[k];
+        double[] cz = new double[k];
+        int first = 0;
+        for (int i = 1; i < n; i++) {
+            if (w[i] > w[first]) first = i;
+        }
+        cx[0] = x[first];
+        cz[0] = z[first];
+        for (int c = 1; c < k; c++) {
+            int far = 0;
+            double farDistance = -1.0;
+            for (int i = 0; i < n; i++) {
+                double nearest = Double.MAX_VALUE;
+                for (int j = 0; j < c; j++) {
+                    double dx = x[i] - cx[j];
+                    double dz = z[i] - cz[j];
+                    nearest = Math.min(nearest, dx * dx + dz * dz);
+                }
+                if (nearest > farDistance) {
+                    farDistance = nearest;
+                    far = i;
+                }
+            }
+            cx[c] = x[far];
+            cz[c] = z[far];
+        }
+
+        int[] assign = new int[n];
+        for (int iteration = 0; iteration < 12; iteration++) {
+            assignNearest(x, z, cx, cz, assign);
+            double[] sumX = new double[k];
+            double[] sumZ = new double[k];
+            double[] sumW = new double[k];
+            for (int i = 0; i < n; i++) {
+                sumX[assign[i]] += x[i] * w[i];
+                sumZ[assign[i]] += z[i] * w[i];
+                sumW[assign[i]] += w[i];
+            }
+            for (int c = 0; c < k; c++) {
+                if (sumW[c] > 0) {
+                    cx[c] = sumX[c] / sumW[c];
+                    cz[c] = sumZ[c] / sumW[c];
+                }
+            }
+        }
+        // whole-block centres, so the client can redraw exactly the same borders
+        for (int c = 0; c < k; c++) {
+            cx[c] = Math.round(cx[c]);
+            cz[c] = Math.round(cz[c]);
+        }
+        assignNearest(x, z, cx, cz, assign);
+
+        // keep only districts that contain a village, numbered west to east
+        List<Integer> used = new ArrayList<>();
+        for (int c = 0; c < k; c++) {
+            for (int i = 0; i < n; i++) {
+                if (assign[i] == c) {
+                    used.add(c);
+                    break;
+                }
+            }
+        }
+        used.sort(Comparator.<Integer>comparingDouble(c -> cx[c]).thenComparingDouble(c -> cz[c]));
+        Map<Integer, Integer> renumber = new HashMap<>();
+        for (int i = 0; i < used.size(); i++) {
+            int c = used.get(i);
+            renumber.put(c, i);
+            state.districtCenters.put(i, new int[]{(int) cx[c], (int) cz[c]});
+        }
+        for (int i = 0; i < n; i++) {
+            state.villageDistricts.put(villages.get(i).getId(), renumber.get(assign[i]));
+        }
+    }
+
+    private static void assignNearest(double[] x, double[] z, double[] cx, double[] cz, int[] assign) {
+        for (int i = 0; i < x.length; i++) {
+            int best = 0;
+            double bestDistance = Double.MAX_VALUE;
+            for (int c = 0; c < cx.length; c++) {
+                double dx = x[i] - cx[c];
+                double dz = z[i] - cz[c];
+                double distance = dx * dx + dz * dz;
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    best = c;
+                }
+            }
+            assign[i] = best;
+        }
+    }
+
+    /** Which active village (if any) this person lives in. */
+    private Integer homeVillage(PoliticalState state, Map<Integer, Village> active, UUID person) {
+        for (int villageId : state.villageIds) {
+            Village village = active.get(villageId);
+            if (village != null && village.getResidentPolitics().containsKey(person)) {
+                return villageId;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Redraws the districts. Sitting representatives keep their seat if they live in a new district that has no
+     * representative yet, so people follow their homes instead of being reshuffled; everyone else's seat goes vacant.
+     */
+    private void redistrict(PoliticalState state, Map<Integer, Village> active) {
+        List<Village> members = state.villageIds.stream().map(active::get).filter(Objects::nonNull).toList();
+        Map<Integer, Official> previous = new TreeMap<>(state.representatives);
+        assignDistricts(state, members);
+        state.representatives.clear();
+        for (Official representative : previous.values()) {
+            Integer home = homeVillage(state, active, representative.id());
+            Integer district = home == null ? null : state.villageDistricts.get(home);
+            if (district != null && !state.representatives.containsKey(district)) {
+                state.representatives.put(district, representative);
+            }
+        }
+        state.districtLeans.clear();
+        state.rallyMomentum.clear();
+        state.gridPartyControl.clear();
+        state.flippedGridCells.clear();
     }
 
     // ------------------------------------------------------------------------------------------------------------
@@ -501,41 +1135,109 @@ public class PoliticsManager extends PersistentState {
         return result;
     }
 
+    private void syncSenators(PoliticalState state) {
+        state.senators.clear();
+        state.districtSenators.entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .forEach(entry -> state.senators.add(entry.getValue()));
+    }
+
+    private void announceElectionNight(PoliticalState state) {
+        PartyTally house = new PartyTally();
+        state.representatives.values().forEach(o -> house.add(o.party()));
+        PartyTally senate = new PartyTally();
+        state.senators.forEach(o -> senate.add(o.party()));
+        String text = state.name + " election night: " + (state.governor == null ? "no governor, " : "Governor " + state.governor.name()
+                + " (" + partyWord(state.governor.party()) + "), ") + "House seats " + house.democrats + " D / " + house.republicans
+                + " R / " + house.independents + " I, Senate " + senate.democrats + " D / " + senate.republicans
+                + " R / " + senate.independents + " I.";
+        state.recentPoliticalEvents.add(0, text);
+        while (state.recentPoliticalEvents.size() > 8) state.recentPoliticalEvents.remove(state.recentPoliticalEvents.size() - 1);
+        announceAll("politics.event.news", text);
+    }
+
     private void electStates(Map<Integer, Village> active, long day) {
         for (PoliticalState state : states.values()) {
             List<Village> members = state.villageIds.stream().map(active::get).filter(Objects::nonNull).toList();
-            List<Voter> everyone = adults(members);
+            if (members.isEmpty()) {
+                continue;
+            }
 
-            // drop officials who no longer live in the state
+            // redraw the districts when towns joined or left, or when the 28-day cycle is up
+            Set<Integer> memberIds = members.stream().map(Village::getId).collect(Collectors.toSet());
+            if (!memberIds.equals(state.villageDistricts.keySet()) || state.districtCenters.isEmpty() || day >= state.nextRedistrictDay) {
+                redistrict(state, active);
+                state.nextRedistrictDay = day + REDISTRICT_INTERVAL_DAYS;
+            }
+
+            List<Voter> everyone = adults(members);
             Set<UUID> present = everyone.stream().map(Voter::id).collect(Collectors.toSet());
-            boolean vacancy = false;
+            int districts = state.getDistrictCount();
+
+            // who lives in which district
+            Map<Integer, List<Voter>> votersByDistrict = new HashMap<>();
+            for (int d = 0; d < districts; d++) {
+                votersByDistrict.put(d, new ArrayList<>());
+            }
+            for (Village village : members) {
+                int d = state.villageDistricts.getOrDefault(village.getId(), -1);
+                if (d >= 0 && votersByDistrict.containsKey(d)) {
+                    votersByDistrict.get(d).addAll(adults(List.of(village)));
+                }
+            }
+
+            // a representative has to LIVE in the district they represent
+            state.representatives.entrySet().removeIf(entry -> {
+                List<Voter> residents = votersByDistrict.get(entry.getKey());
+                return residents == null || residents.stream().noneMatch(v -> v.id().equals(entry.getValue().id()));
+            });
+            // senators only need to live in the state
+            state.districtSenators.keySet().removeIf(seat -> seat >= SENATE_SEATS);
+            state.districtSenators.values().removeIf(o -> !present.contains(o.id()));
+            syncSenators(state);
             if (state.governor != null && !present.contains(state.governor.id())) {
                 state.governor = null;
             }
-            state.senators.removeIf(o -> !present.contains(o.id()));
-            state.districtSenators.values().removeIf(o -> !present.contains(o.id()));
-            state.representatives.values().removeIf(o -> !present.contains(o.id()));
 
-            int districts = state.getDistrictCount();
-            vacancy |= state.governor == null || state.districtSenators.size() < districts || state.representatives.size() < districts;
+            boolean vacancy = (state.governor == null && !everyone.isEmpty())
+                    || state.districtSenators.size() < Math.min(SENATE_SEATS, everyone.size());
+            for (int d = 0; d < districts && !vacancy; d++) {
+                vacancy = !votersByDistrict.get(d).isEmpty() && !state.representatives.containsKey(d);
+            }
 
             if (everyone.isEmpty() || (!vacancy && day < state.nextElectionDay)) {
                 continue;
             }
             boolean fullCycle = day >= state.nextElectionDay;
 
-            if (day >= state.nextRedistrictDay) {
-                assignDistricts(state);
-                state.nextRedistrictDay = day + REDISTRICT_INTERVAL_DAYS;
-            }
-            districts = state.getDistrictCount();
-            final int activeDistrictCount = districts;
-            state.representatives.keySet().removeIf(d -> d >= activeDistrictCount);
-            state.districtSenators.keySet().removeIf(d -> d >= activeDistrictCount);
-
             Set<UUID> taken = new HashSet<>();
+            counties.values().forEach(c -> {
+                if (c.executive != null) taken.add(c.executive.id());
+            });
 
-            // governor
+            // one representative per district, elected only by that district's residents
+            for (int district = 0; district < districts; district++) {
+                List<Voter> residents = votersByDistrict.get(district);
+                Official current = state.representatives.get(district);
+                if (!fullCycle && current != null) {
+                    taken.add(current.id());
+                    continue;
+                }
+                if (residents.isEmpty()) {
+                    state.representatives.remove(district);
+                    continue;
+                }
+                Official representative = holdElection(Office.REPRESENTATIVE, residents, current, taken);
+                if (representative != null) {
+                    state.representatives.put(district, representative);
+                    taken.add(representative.id());
+                    announceAll("politics.event.representative_elected", representative.name(),
+                            Text.translatable(representative.party().getTranslationKey()), state.name, district + 1);
+                } else {
+                    state.representatives.remove(district);
+                }
+            }
+
+            // the governor, elected by the whole state
             if (fullCycle || state.governor == null) {
                 Official governor = holdElection(Office.GOVERNOR, everyone, state.governor, taken);
                 if (governor != null) {
@@ -547,57 +1249,28 @@ public class PoliticsManager extends PersistentState {
                 taken.add(state.governor.id());
             }
 
-            // One state senator per congressional district. Each seat is elected by that district's voters.
-            state.districtSenators.keySet().removeIf(d -> d >= activeDistrictCount);
-            for (int district = 0; district < districts; district++) {
-                final int d = district;
-                List<Village> inDistrict = members.stream()
-                        .filter(v -> state.villageDistricts.getOrDefault(v.getId(), -1) == d)
-                        .toList();
-                List<Voter> districtVoters = adults(inDistrict);
-                Official incumbent = state.districtSenators.get(d);
-                if (!fullCycle && incumbent != null && present.contains(incumbent.id())) {
+            // two senators, elected by the whole state
+            for (int seat = 0; seat < SENATE_SEATS; seat++) {
+                Official incumbent = state.districtSenators.get(seat);
+                if (!fullCycle && incumbent != null) {
                     taken.add(incumbent.id());
                     continue;
                 }
-                Official senator = holdElection(Office.SENATOR, districtVoters, incumbent, taken);
+                Official senator = holdElection(Office.SENATOR, everyone, incumbent, taken);
                 if (senator != null) {
-                    state.districtSenators.put(d, senator);
+                    state.districtSenators.put(seat, senator);
                     taken.add(senator.id());
                     announceAll("politics.event.senator_elected", senator.name(),
                             Text.translatable(senator.party().getTranslationKey()), state.name);
                 } else {
-                    state.districtSenators.remove(d);
+                    state.districtSenators.remove(seat);
                 }
             }
-            state.senators.clear();
-            state.districtSenators.entrySet().stream().sorted(Map.Entry.comparingByKey())
-                    .forEach(entry -> state.senators.add(entry.getValue()));
-
-            // one representative per district, elected by that district's villages
-            for (int district = 0; district < districts; district++) {
-                final int d = district;
-                Official current = state.representatives.get(d);
-                if (!fullCycle && current != null) {
-                    taken.add(current.id());
-                    continue;
-                }
-                List<Village> inDistrict = members.stream()
-                        .filter(v -> state.villageDistricts.getOrDefault(v.getId(), -1) == d)
-                        .toList();
-                Official rep = holdElection(Office.REPRESENTATIVE, adults(inDistrict), current, taken);
-                if (rep != null) {
-                    state.representatives.put(d, rep);
-                    taken.add(rep.id());
-                    announceAll("politics.event.representative_elected", rep.name(),
-                            Text.translatable(rep.party().getTranslationKey()), state.name, d + 1);
-                } else {
-                    state.representatives.remove(d);
-                }
-            }
+            syncSenators(state);
 
             if (fullCycle) {
                 state.nextElectionDay = day + Math.max(1, Config.getInstance().politicsElectionIntervalDays);
+                announceElectionNight(state);
             }
         }
     }
@@ -624,6 +1297,9 @@ public class PoliticsManager extends PersistentState {
             if (state != null) {
                 taken.addAll(officeHolders(state));
             }
+            counties.values().forEach(c -> {
+                if (c.executive != null) taken.add(c.executive.id());
+            });
 
             Official elected = holdElection(p.localOffice, voters, p.local, taken);
             if (elected != null) {
@@ -742,6 +1418,11 @@ public class PoliticsManager extends PersistentState {
                 offices.put(state.governor.id(), Office.GOVERNOR);
             }
         }
+        for (County county : counties.values()) {
+            if (county.executive != null) {
+                offices.put(county.executive.id(), Office.COUNTY_EXECUTIVE);
+            }
+        }
 
         // tally per state
         Map<Integer, PartyTally> populations = new HashMap<>();
@@ -764,6 +1445,9 @@ public class PoliticsManager extends PersistentState {
             if (p.local != null) {
                 offices.put(p.local.id(), p.localOffice);
             }
+
+            County county = counties.get(p.countyId);
+            p.countyExecutive = county == null ? null : county.executive;
 
             PoliticalState state = states.get(p.stateId);
             if (state != null) {

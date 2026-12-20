@@ -21,6 +21,11 @@ public interface MessagesMCA {
         NetworkHandler.registerMessage(GridDistrictMessage.class);
         NetworkHandler.registerMessage(GetGridDistrictsRequest.class);
         NetworkHandler.registerMessage(GridDistrictsResponse.class);
+        NetworkHandler.registerMessage(GetStateMapRequest.class);
+        NetworkHandler.registerMessage(PaintStateChunksMessage.class);
+        NetworkHandler.registerMessage(CreateStateMessage.class);
+        NetworkHandler.registerMessage(DeleteStateMessage.class);
+        NetworkHandler.registerMessage(StateMapResponse.class);
         NetworkHandler.registerMessage(GetFamilyTreeRequest.class);
         NetworkHandler.registerMessage(GetFamilyTreeResponse.class);
         NetworkHandler.registerMessage(GetInteractDataRequest.class);
