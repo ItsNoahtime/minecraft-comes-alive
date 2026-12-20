@@ -18,6 +18,8 @@ public class PoliticalState {
     public Official governor = null;
     /** True for states the player drew on the map. They exist even with no villages and are never auto-merged. */
     public boolean drawn = false;
+    /** When true, map brush strokes cannot alter this state's territory. */
+    public boolean locked = false;
     /** RGB colour on the state map; 0 means "pick from the palette by id". */
     public int color = 0;
     /** Chunks that belong to this state, as packed keys (see StateMapData.key). */
@@ -78,6 +80,7 @@ public class PoliticalState {
             governor = Official.load(nbt.getCompound("governor"));
         }
         drawn = nbt.getBoolean("drawn");
+        locked = nbt.getBoolean("locked");
         color = nbt.getInt("color");
         for (long chunk : nbt.getLongArray("territory")) {
             territory.add(chunk);
@@ -145,6 +148,7 @@ public class PoliticalState {
             nbt.put("governor", governor.save());
         }
         nbt.putBoolean("drawn", drawn);
+        nbt.putBoolean("locked", locked);
         nbt.putInt("color", color);
         nbt.putLongArray("territory", territory.stream().mapToLong(Long::longValue).toArray());
         NbtList sen = new NbtList();

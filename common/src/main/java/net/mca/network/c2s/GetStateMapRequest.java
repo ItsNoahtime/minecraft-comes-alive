@@ -11,7 +11,7 @@ import java.io.Serial;
 /** Asks for the state map (all states and the drawn chunks around the player). */
 public class GetStateMapRequest implements Message {
     @Serial private static final long serialVersionUID = 1L;
-    public static final int RADIUS = 32;
+    public static final int RADIUS = 1024;
 
     @Override public void receive(ServerPlayerEntity player) {
         PoliticsManager manager = PoliticsManager.get(player.getServerWorld());

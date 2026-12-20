@@ -5,6 +5,7 @@ import net.mca.network.c2s.CreateStateMessage;
 import net.mca.network.c2s.DeleteStateMessage;
 import net.mca.network.c2s.GetStateMapRequest;
 import net.mca.network.c2s.PaintStateChunksMessage;
+import net.mca.network.c2s.ToggleStateLockMessage;
 import net.mca.politics.PoliticalState;
 import net.mca.politics.StateMapData;
 import net.mca.util.compat.ButtonWidget;
@@ -28,11 +29,16 @@ import java.util.Set;
  * (left mouse), or erase them (right mouse). Villages whose centre lies inside a state's territory join that state.
  */
 public class StateMapScreen extends ExtendedScreen {
-    private static final int[] ZOOM_RADII = {8, 12, 16, 24, 32};
+    private static final int[] ZOOM_RADII = {8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 512, 1024};
     private static final int[] BRUSH_RADII = {0, 1, 2, 4};
     private static StateMapData latest;
 
     private int zoom = 3;
+    private double panChunkX = 0;
+    private double panChunkZ = 0;
+    private boolean panning = false;
+    private double lastPanMouseX;
+    private double lastPanMouseY;
     private int brush = 1;
     private boolean eraseMode = false;
     private boolean countyLayer = false;
@@ -203,7 +209,15 @@ public class StateMapScreen extends ExtendedScreen {
             selectedState = -1;
             status = countyLayer ? "County deleted." : "State deleted.";
         }));
-        delete.active = selectedState >= 0;
+        delete.active = selectedState >= 0 && (countyLayer || (infoFor(selectedState) != null && !infoFor(selectedState).locked));
+        if (!countyLayer) {
+            StateMapData.StateInfo selected = infoFor(selectedState);
+            ButtonWidget lock = addDrawableChild(new ButtonWidget(px, height - 24, pw, 20,
+                    Text.literal(selected != null && selected.locked ? "Unlock State" : "Lock State"), b -> {
+                if (selectedState >= 0) NetworkHandler.sendToServer(new ToggleStateLockMessage(selectedState));
+            }));
+            lock.active = selected != null;
+        }
     }
 
     private int radius() {
@@ -256,32 +270,58 @@ public class StateMapScreen extends ExtendedScreen {
         return client != null && client.player != null ? client.player.getBlockPos().getZ() >> 4 : 0;
     }
 
+    private int firstChunkX() { return playerChunkX() + (int) Math.round(panChunkX) - radius(); }
+    private int firstChunkZ() { return playerChunkZ() + (int) Math.round(panChunkZ) - radius(); }
+
+    private void drawTerrainSamples(DrawContext context, int[] samples, int x0, int y0, int x1, int y1) {
+        if (samples == null || samples.length != 16) return;
+        for (int sx = 0; sx < 4; sx++) {
+            for (int sz = 0; sz < 4; sz++) {
+                int color = samples[sx * 4 + sz];
+                if (color == 0) color = 0x30343a;
+                int px0 = x0 + Math.round((x1 - x0) * sx / 4.0f);
+                int px1 = x0 + Math.round((x1 - x0) * (sx + 1) / 4.0f);
+                int py0 = y0 + Math.round((y1 - y0) * sz / 4.0f);
+                int py1 = y0 + Math.round((y1 - y0) * (sz + 1) / 4.0f);
+                context.fill(px0, py0, px1, py1, 0xff000000 | (color & 0xFFFFFF));
+            }
+        }
+    }
+
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
         renderBackground(context);
-        context.drawTextWithShadow(textRenderer, Text.literal((countyLayer ? "County Map" : "Country Map") + "  -  left click paints, right click erases  |  Terrain " + (terrainEnabled ? "ON" : "OFF")), 30, 8, 0xffe4c879);
+        context.drawTextWithShadow(textRenderer, Text.literal((countyLayer ? "County Map" : "Country Map") + "  -  left paints, right erases, middle-drag pans, wheel zooms  |  Terrain " + (terrainEnabled ? "ON" : "OFF")), 30, 8, 0xffe4c879);
 
         int n = radius() * 2 + 1;
-        float cell = mapSize / (float) n;
-        int pcx = playerChunkX();
-        int pcz = playerChunkZ();
-        int firstX = pcx - radius();
-        int firstZ = pcz - radius();
+        // At country scale, aggregate several world chunks into one screen cell. This keeps
+        // far-out zoom responsive instead of allocating millions of tiny rectangles.
+        int renderStride = Math.max(1, (int) Math.ceil(n / (double) Math.max(1, mapSize)));
+        int renderCells = (n + renderStride - 1) / renderStride;
+        float cell = mapSize / (float) renderCells;
+        float chunkCell = mapSize / (float) n;
+        int firstX = firstChunkX();
+        int firstZ = firstChunkZ();
 
         context.fill(mapX - 2, mapY - 2, mapX + mapSize + 2, mapY + mapSize + 2, 0xff000000);
         context.fill(mapX, mapY, mapX + mapSize, mapY + mapSize, 0xff14161a);
 
-        int[][] owner = new int[n][n];
-        int[][] other = new int[n][n];
-        boolean[][] loaded = new boolean[n][n];
+        int[][] owner = new int[renderCells][renderCells];
+        int[][] other = new int[renderCells][renderCells];
+        boolean[][] loaded = new boolean[renderCells][renderCells];
+        boolean[][] exploredCells = new boolean[renderCells][renderCells];
+        long[][] chunkKeys = new long[renderCells][renderCells];
         Map<Integer, double[]> centroids = new HashMap<>();
-        for (int i = 0; i < n; i++) {
-            for (int j = 0; j < n; j++) {
-                int cx = firstX + i;
-                int cz = firstZ + j;
+        for (int i = 0; i < renderCells; i++) {
+            for (int j = 0; j < renderCells; j++) {
+                int cx = firstX + Math.min(n - 1, i * renderStride + renderStride / 2);
+                int cz = firstZ + Math.min(n - 1, j * renderStride + renderStride / 2);
+                long key = StateMapData.key(cx, cz);
+                chunkKeys[i][j] = key;
                 loaded[i][j] = isLoaded(cx, cz);
-                owner[i][j] = effectiveOwner(StateMapData.key(cx, cz));
-                other[i][j] = otherOwner(StateMapData.key(cx, cz));
+                owner[i][j] = effectiveOwner(key);
+                other[i][j] = otherOwner(key);
+                exploredCells[i][j] = latest != null && latest.explored.contains(key);
                 if (owner[i][j] >= 0) {
                     double[] c = centroids.computeIfAbsent(owner[i][j], k -> new double[3]);
                     c[0] += i + 0.5;
@@ -290,42 +330,47 @@ public class StateMapScreen extends ExtendedScreen {
                 }
             }
         }
-        for (int i = 0; i < n; i++) {
-            for (int j = 0; j < n; j++) {
+        for (int i = 0; i < renderCells; i++) {
+            for (int j = 0; j < renderCells; j++) {
                 int x0 = mapX + Math.round(i * cell);
                 int x1 = mapX + Math.round((i + 1) * cell);
                 int y0 = mapY + Math.round(j * cell);
                 int y1 = mapY + Math.round((j + 1) * cell);
                 StateMapData.StateInfo info = owner[i][j] >= 0 && latest != null ? infoFor(owner[i][j]) : null;
-                long chunkKey = StateMapData.key(firstX + i, firstZ + j);
-                boolean explored = latest != null && latest.explored.contains(chunkKey);
-                if (explored && loaded[i][j] && terrainEnabled) {
-                    drawTerrainChunk(context, firstX + i, firstZ + j, x0, y0, x1, y1);
-                } else if (explored && !terrainEnabled && loaded[i][j]) {
+                long chunkKey = chunkKeys[i][j];
+                boolean explored = exploredCells[i][j];
+                int sampleX = StateMapData.chunkX(chunkKey);
+                int sampleZ = StateMapData.chunkZ(chunkKey);
+                if (explored && terrainEnabled) {
+                    int[] savedTerrain = latest == null ? null : latest.terrainSamples.get(chunkKey);
+                    if (savedTerrain != null) drawTerrainSamples(context, savedTerrain, x0, y0, x1, y1);
+                    else if (loaded[i][j]) drawTerrainChunk(context, sampleX, sampleZ, x0, y0, x1, y1);
+                    else context.fill(x0, y0, x1, y1, 0xff30343a);
+                } else if (explored) {
                     context.fill(x0, y0, x1, y1, 0xff34383d);
                 } else {
                     context.fill(x0, y0, x1, y1, 0xff111318);
                 }
-                // Political fills are translucent so the real world terrain remains visible beneath them.
-                if (info != null && explored) {
+                if (info != null) {
                     context.fill(x0, y0, x1, y1, ((loaded[i][j] ? 0x78 : 0x48) << 24) | info.color);
+                    int leanColor = info.lean > 0.02f ? 0x1769E0 : info.lean < -0.02f ? 0xD83A3A : 0x858585;
+                    context.fill(x0, y0, x1, y1, 0x52000000 | leanColor);
                 }
                 if (cell >= 5 && loaded[i][j]) {
                     context.fill(x0, y0, x1, y0 + 1, 0x18ffffff);
                     context.fill(x0, y0, x0 + 1, y1, 0x18ffffff);
                 }
-                // the other layer shows only as faint outlines
                 int faint = countyLayer ? 0x90ffffff : 0xa0101010;
                 if (other[i][j] >= 0) {
-                    if (i + 1 < n && other[i + 1][j] != other[i][j]) context.fill(x1 - 1, y0, x1, y1, faint);
+                    if (i + 1 < renderCells && other[i + 1][j] != other[i][j]) context.fill(x1 - 1, y0, x1, y1, faint);
                     if (i > 0 && other[i - 1][j] != other[i][j]) context.fill(x0, y0, x0 + 1, y1, faint);
-                    if (j + 1 < n && other[i][j + 1] != other[i][j]) context.fill(x0, y1 - 1, x1, y1, faint);
+                    if (j + 1 < renderCells && other[i][j + 1] != other[i][j]) context.fill(x0, y1 - 1, x1, y1, faint);
                     if (j > 0 && other[i][j - 1] != other[i][j]) context.fill(x0, y0, x1, y0 + 1, faint);
                 }
                 if (info != null) {
-                    if (i + 1 < n && owner[i + 1][j] != owner[i][j]) context.fill(x1 - 1, y0, x1, y1, 0xf0ffffff);
+                    if (i + 1 < renderCells && owner[i + 1][j] != owner[i][j]) context.fill(x1 - 1, y0, x1, y1, 0xf0ffffff);
                     if (i > 0 && owner[i - 1][j] != owner[i][j]) context.fill(x0, y0, x0 + 1, y1, 0xf0ffffff);
-                    if (j + 1 < n && owner[i][j + 1] != owner[i][j]) context.fill(x0, y1 - 1, x1, y1, 0xf0ffffff);
+                    if (j + 1 < renderCells && owner[i][j + 1] != owner[i][j]) context.fill(x0, y1 - 1, x1, y1, 0xf0ffffff);
                     if (j > 0 && owner[i][j - 1] != owner[i][j]) context.fill(x0, y0, x1, y0 + 1, 0xf0ffffff);
                 }
             }
@@ -339,13 +384,14 @@ public class StateMapScreen extends ExtendedScreen {
             int sx = mapX + (int) (c[0] / c[2] * cell);
             int sy = mapY + (int) (c[1] / c[2] * cell);
             context.drawCenteredTextWithShadow(textRenderer, Text.literal(info.name), sx, sy - 4, 0xffffffff);
+            if (cell >= 12) context.drawCenteredTextWithShadow(textRenderer, Text.literal(info.leanLabel), sx, sy + 7, 0xffe6e6e6);
         }
 
         // towns
         if (latest != null) {
             for (StateMapData.TownInfo town : latest.towns) {
-                int tx = mapX + (int) ((town.x / 16.0 - firstX) * cell);
-                int ty = mapY + (int) ((town.z / 16.0 - firstZ) * cell);
+                int tx = mapX + (int) ((town.x / 16.0 - firstX) * chunkCell);
+                int ty = mapY + (int) ((town.z / 16.0 - firstZ) * chunkCell);
                 if (tx < mapX || ty < mapY || tx >= mapX + mapSize || ty >= mapY + mapSize) continue;
                 context.fill(tx - 2, ty - 2, tx + 2, ty + 2, 0xff000000);
                 context.fill(tx - 1, ty - 1, tx + 1, ty + 1, 0xffffd34e);
@@ -354,8 +400,8 @@ public class StateMapScreen extends ExtendedScreen {
 
         // the player
         if (client != null && client.player != null) {
-            int px = mapX + (int) ((client.player.getX() / 16.0 - firstX) * cell);
-            int py = mapY + (int) ((client.player.getZ() / 16.0 - firstZ) * cell);
+            int px = mapX + (int) ((client.player.getX() / 16.0 - firstX) * chunkCell);
+            int py = mapY + (int) ((client.player.getZ() / 16.0 - firstZ) * chunkCell);
             context.fill(px - 2, py - 2, px + 3, py + 3, 0xff000000);
             context.fill(px - 1, py - 1, px + 2, py + 2, 0xffff00ff);
         }
@@ -363,13 +409,15 @@ public class StateMapScreen extends ExtendedScreen {
         // brush outline and tooltip
         boolean insideMap = isInsideMap(mouseX, mouseY);
         if (insideMap) {
-            int ci = Math.min(n - 1, (int) ((mouseX - mapX) / cell));
-            int cj = Math.min(n - 1, (int) ((mouseY - mapY) / cell));
+            int ri = Math.min(renderCells - 1, (int) ((mouseX - mapX) / cell));
+            int rj = Math.min(renderCells - 1, (int) ((mouseY - mapY) / cell));
+            int ci = Math.min(n - 1, ri * renderStride + renderStride / 2);
+            int cj = Math.min(n - 1, rj * renderStride + renderStride / 2);
             int b = BRUSH_RADII[brush];
-            int ox0 = mapX + Math.round(Math.max(0, ci - b) * cell);
-            int oy0 = mapY + Math.round(Math.max(0, cj - b) * cell);
-            int ox1 = mapX + Math.round(Math.min(n, ci + b + 1) * cell);
-            int oy1 = mapY + Math.round(Math.min(n, cj + b + 1) * cell);
+            int ox0 = mapX + Math.round(Math.max(0, ri - b) * cell);
+            int oy0 = mapY + Math.round(Math.max(0, rj - b) * cell);
+            int ox1 = mapX + Math.round(Math.min(renderCells, ri + b + 1) * cell);
+            int oy1 = mapY + Math.round(Math.min(renderCells, rj + b + 1) * cell);
             int outline = eraseMode ? 0xffff6060 : 0xffffffff;
             context.fill(ox0, oy0, ox1, oy0 + 1, outline);
             context.fill(ox0, oy1 - 1, ox1, oy1, outline);
@@ -378,22 +426,23 @@ public class StateMapScreen extends ExtendedScreen {
 
             int cx = firstX + ci;
             int cz = firstZ + cj;
-            StateMapData.StateInfo hovered = latest == null || owner[ci][cj] < 0 ? null : infoFor(owner[ci][cj]);
+            StateMapData.StateInfo hovered = latest == null || owner[ri][rj] < 0 ? null : infoFor(owner[ri][rj]);
             List<Text> tip = new ArrayList<>();
             tip.add(Text.literal("Chunk " + cx + ", " + cz + "  (block " + (cx * 16) + ", " + (cz * 16) + ")"));
             tip.add(Text.literal(hovered == null ? "Unclaimed" : (countyLayer ? "County: " : "State: ") + hovered.name).formatted(Formatting.GRAY));
+            if (hovered != null) tip.add(Text.literal("Partisan lean: " + hovered.leanLabel + "  (" + Math.round(Math.abs(hovered.lean) * 100) + "% D/R margin)").formatted(Formatting.AQUA));
             StateMapData.StateInfo otherInfo = null;
-            if (latest != null && other[ci][cj] >= 0) {
-                otherInfo = countyLayer ? latest.get(other[ci][cj]) : latest.getCounty(other[ci][cj]);
+            if (latest != null && other[ri][rj] >= 0) {
+                otherInfo = countyLayer ? latest.get(other[ri][rj]) : latest.getCounty(other[ri][rj]);
             }
             if (otherInfo != null) tip.add(Text.literal((countyLayer ? "State: " : "County: ") + otherInfo.name).formatted(Formatting.DARK_GRAY));
-            if (!loaded[ci][cj]) tip.add(Text.literal("Not loaded, can't be painted").formatted(Formatting.RED));
+            if (!loaded[ri][rj]) tip.add(Text.literal("Not loaded, can't be painted").formatted(Formatting.RED));
             context.drawTooltip(textRenderer, tip, mouseX, mouseY);
         }
 
         // status line under the map
         StateMapData.StateInfo selected = latest == null ? null : infoFor(selectedState);
-        String line = selected == null ? "Pick or create a " + (countyLayer ? "county" : "state") + " on the right, then paint." : "Painting: " + selected.name + (eraseMode ? " (erase mode)" : "");
+        String line = selected == null ? "Pick or create a " + (countyLayer ? "county" : "state") + " on the right, then paint." : "Painting: " + selected.name + (selected.locked ? " (LOCKED)" : (eraseMode ? " (erase mode)" : ""));
         context.drawTextWithShadow(textRenderer, Text.literal(status.isEmpty() ? line : status), mapX, mapY + mapSize + 5, 0xffffffff);
         if (latest == null) {
             context.drawCenteredTextWithShadow(textRenderer, Text.literal("Loading..."), mapX + mapSize / 2, mapY + mapSize / 2, 0xffaaaaaa);
@@ -419,15 +468,20 @@ public class StateMapScreen extends ExtendedScreen {
             status = "Pick or create a " + (countyLayer ? "county" : "state") + " first.";
             return;
         }
+        StateMapData.StateInfo selectedInfo = infoFor(selectedState);
+        if (!countyLayer && !strokeErase && selectedInfo != null && selectedInfo.locked) {
+            status = "This state is locked. Unlock it before editing.";
+            return;
+        }
         status = "";
-        int b = BRUSH_RADII[brush];
+        int b = BRUSH_RADII[brush] * Math.max(1, (int) Math.ceil(n / (double) Math.max(1, mapSize)));
         for (int dx = -b; dx <= b; dx++) {
             for (int dz = -b; dz <= b; dz++) {
                 int i = ci + dx;
                 int j = cj + dz;
                 if (i < 0 || j < 0 || i >= n || j >= n) continue;
-                int cx = playerChunkX() - radius() + i;
-                int cz = playerChunkZ() - radius() + j;
+                int cx = firstChunkX() + i;
+                int cz = firstChunkZ() + j;
                 if (!isLoaded(cx, cz)) continue;
                 long key = StateMapData.key(cx, cz);
                 if (!strokeCells.add(key)) continue;
@@ -450,6 +504,12 @@ public class StateMapScreen extends ExtendedScreen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (button == 2 && isInsideMap(mouseX, mouseY)) {
+            panning = true;
+            lastPanMouseX = mouseX;
+            lastPanMouseY = mouseY;
+            return true;
+        }
         if ((button == 0 || button == 1) && isInsideMap(mouseX, mouseY)) {
             painting = true;
             strokeErase = eraseMode || button == 1;
@@ -462,6 +522,14 @@ public class StateMapScreen extends ExtendedScreen {
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+        if (panning) {
+            float cell = mapSize / (float) (radius() * 2 + 1);
+            panChunkX -= deltaX / Math.max(0.35f, cell);
+            panChunkZ -= deltaY / Math.max(0.35f, cell);
+            lastPanMouseX = mouseX;
+            lastPanMouseY = mouseY;
+            return true;
+        }
         if (painting && isInsideMap(mouseX, mouseY)) {
             applyBrush(mouseX, mouseY);
             return true;
@@ -471,6 +539,10 @@ public class StateMapScreen extends ExtendedScreen {
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (panning && button == 2) {
+            panning = false;
+            return true;
+        }
         if (painting) {
             painting = false;
             flush();
@@ -478,6 +550,19 @@ public class StateMapScreen extends ExtendedScreen {
             return true;
         }
         return super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double amount) {
+        if (isInsideMap(mouseX, mouseY)) {
+            int next = amount > 0 ? Math.max(0, zoom - 1) : Math.min(ZOOM_RADII.length - 1, zoom + 1);
+            if (next != zoom) {
+                zoom = next;
+                rebuild();
+            }
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, amount);
     }
 
     @Override

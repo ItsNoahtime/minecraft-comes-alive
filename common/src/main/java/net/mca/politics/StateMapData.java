@@ -20,14 +20,30 @@ public class StateMapData implements Serializable {
         public final String name;
         public final int color;
         public final boolean drawn;
+        public final boolean locked;
         public final int villages;
+        /** Democrat-positive two-party lean, from -1.0 (R) to +1.0 (D). */
+        public final float lean;
+        /** Plurality label includes independents, e.g. D+12, R+8, I+4 or EVEN. */
+        public final String leanLabel;
 
         public StateInfo(int id, String name, int color, boolean drawn, int villages) {
+            this(id, name, color, drawn, villages, 0.0f, "NO DATA", false);
+        }
+
+        public StateInfo(int id, String name, int color, boolean drawn, int villages, float lean, String leanLabel) {
+            this(id, name, color, drawn, villages, lean, leanLabel, false);
+        }
+
+        public StateInfo(int id, String name, int color, boolean drawn, int villages, float lean, String leanLabel, boolean locked) {
             this.id = id;
             this.name = name;
             this.color = color;
             this.drawn = drawn;
+            this.locked = locked;
             this.villages = villages;
+            this.lean = Math.max(-1.0f, Math.min(1.0f, lean));
+            this.leanLabel = leanLabel == null ? "NO DATA" : leanLabel;
         }
     }
 
@@ -57,6 +73,8 @@ public class StateMapData implements Serializable {
     public final HashMap<Long, Integer> countyOwners = new HashMap<>();
     /** Chunks actually visited by a player, persisted by the politics manager. */
     public final java.util.HashSet<Long> explored = new java.util.HashSet<>();
+    /** Sixteen vanilla map-colour samples captured when a chunk is first explored. */
+    public final HashMap<Long, int[]> terrainSamples = new HashMap<>();
 
     public StateMapData(int centerChunkX, int centerChunkZ, int radius) {
         this.centerChunkX = centerChunkX;

@@ -18,6 +18,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.PersistentState;
+import net.minecraft.world.Heightmap;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -53,6 +54,8 @@ public class PoliticsManager extends PersistentState {
     private final Map<Long, Integer> countyOwner = new HashMap<>();
     /** World-persistent fog-of-war exploration, stored as packed chunk coordinates. */
     private final Set<Long> exploredChunks = new HashSet<>();
+    /** Persistent vanilla map colours for explored chunks, sampled once so distant terrain remains filled. */
+    private final Map<Long, int[]> exploredTerrain = new HashMap<>();
     private final Map<UUID, Integer> lastBorderCounty = new HashMap<>();
     private int lastCountyId = 0;
 
@@ -84,6 +87,12 @@ public class PoliticsManager extends PersistentState {
             states.put(state.id, state);
         }
         for (long key : nbt.getLongArray("exploredChunks")) exploredChunks.add(key);
+        NbtList terrainList = nbt.getList("exploredTerrain", NbtElement.COMPOUND_TYPE);
+        for (int i = 0; i < terrainList.size(); i++) {
+            NbtCompound entry = terrainList.getCompound(i);
+            int[] samples = entry.getIntArray("samples");
+            if (samples.length == 16) exploredTerrain.put(entry.getLong("chunk"), samples);
+        }
         lastCountyId = nbt.getInt("lastCountyId");
         NbtList countyList = nbt.getList("counties", NbtElement.COMPOUND_TYPE);
         for (int i = 0; i < countyList.size(); i++) {
@@ -101,6 +110,14 @@ public class PoliticsManager extends PersistentState {
         int exploredIndex = 0;
         for (long key : exploredChunks) explored[exploredIndex++] = key;
         nbt.putLongArray("exploredChunks", explored);
+        NbtList terrainList = new NbtList();
+        exploredTerrain.forEach((key, samples) -> {
+            NbtCompound entry = new NbtCompound();
+            entry.putLong("chunk", key);
+            entry.putIntArray("samples", samples);
+            terrainList.add(entry);
+        });
+        nbt.put("exploredTerrain", terrainList);
         NbtList countyList = new NbtList();
         counties.values().forEach(c -> countyList.add(c.save()));
         nbt.put("counties", countyList);
@@ -417,7 +434,24 @@ public class PoliticsManager extends PersistentState {
             checkBorders();
             boolean explorationChanged = false;
             for (ServerPlayerEntity player : world.getPlayers()) {
-                if (exploredChunks.add(StateMapData.key(player.getChunkPos().x, player.getChunkPos().z))) explorationChanged = true;
+                int chunkX = player.getChunkPos().x;
+                int chunkZ = player.getChunkPos().z;
+                long key = StateMapData.key(chunkX, chunkZ);
+                if (exploredChunks.add(key)) explorationChanged = true;
+                if (!exploredTerrain.containsKey(key)) {
+                    int[] samples = new int[16];
+                    for (int sx = 0; sx < 4; sx++) {
+                        for (int sz = 0; sz < 4; sz++) {
+                            int blockX = chunkX * 16 + sx * 4 + 2;
+                            int blockZ = chunkZ * 16 + sz * 4 + 2;
+                            int surfaceY = world.getTopY(Heightmap.Type.WORLD_SURFACE, blockX, blockZ) - 1;
+                            BlockPos pos = new BlockPos(blockX, Math.max(world.getBottomY(), surfaceY), blockZ);
+                            samples[sx * 4 + sz] = world.getBlockState(pos).getMapColor(world, pos).color;
+                        }
+                    }
+                    exploredTerrain.put(key, samples);
+                    explorationChanged = true;
+                }
             }
             if (explorationChanged) markDirty();
         }
@@ -500,6 +534,45 @@ public class PoliticsManager extends PersistentState {
                 chunkOwner.put(chunk, state.id);
             }
         }
+        // Counties are subordinate to states: discard persisted county chunks that no longer
+        // belong to a state, and never rebuild an owner entry outside its parent state.
+        for (County county : counties.values()) {
+            county.territory.removeIf(chunk -> !chunkOwner.containsKey(chunk));
+            for (long chunk : county.territory) {
+                countyOwner.put(chunk, county.id);
+            }
+        }
+        // District cells are always clipped to the owning state's territory.
+        for (PoliticalState state : states.values()) {
+            rebuildDistrictGrid(state);
+        }
+    }
+
+    /** Rebuilds district cells only for chunks inside this state's territory. */
+    private void rebuildDistrictGrid(PoliticalState state) {
+        state.gridDistricts.clear();
+        if (state.districtCenters.isEmpty() || state.territory.isEmpty()) return;
+        for (long chunk : state.territory) {
+            int chunkX = StateMapData.chunkX(chunk);
+            int chunkZ = StateMapData.chunkZ(chunk);
+            double blockX = chunkX * 16.0 + 8.0;
+            double blockZ = chunkZ * 16.0 + 8.0;
+            int bestDistrict = -1;
+            double bestDistance = Double.MAX_VALUE;
+            for (Map.Entry<Integer, int[]> entry : state.districtCenters.entrySet()) {
+                int[] center = entry.getValue();
+                double dx = center[0] - blockX;
+                double dz = center[1] - blockZ;
+                double distance = dx * dx + dz * dz;
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    bestDistrict = entry.getKey();
+                }
+            }
+            if (bestDistrict >= 0) {
+                state.gridDistricts.put(chunkX + "," + chunkZ, bestDistrict);
+            }
+        }
     }
 
     /** Creates an empty state that the player will draw onto the map. */
@@ -525,11 +598,20 @@ public class PoliticsManager extends PersistentState {
     /** Deletes a drawn state. Its villages are released and may join another state. */
     public boolean deleteDrawnState(int stateId) {
         PoliticalState state = states.get(stateId);
-        if (state == null || !state.drawn) {
+        if (state == null || !state.drawn || state.locked) {
             return false;
         }
         states.remove(stateId);
         rebuildOwners();
+        markDirty();
+        return true;
+    }
+
+    /** Toggles protection for a drawn state. */
+    public boolean toggleStateLock(int stateId) {
+        PoliticalState state = states.get(stateId);
+        if (state == null || !state.drawn) return false;
+        state.locked = !state.locked;
         markDirty();
         return true;
     }
@@ -540,7 +622,7 @@ public class PoliticsManager extends PersistentState {
      */
     public int paintChunks(int stateId, long[] chunks, boolean erase) {
         PoliticalState target = states.get(stateId);
-        if (!erase && (target == null || !target.drawn)) {
+        if (!erase && (target == null || !target.drawn || target.locked)) {
             return 0;
         }
         int changed = 0;
@@ -549,6 +631,10 @@ public class PoliticsManager extends PersistentState {
                 Integer previous = chunkOwner.remove(chunk);
                 if (previous != null) {
                     PoliticalState old = states.get(previous);
+                    if (old != null && old.locked) {
+                        chunkOwner.put(chunk, previous); // locked territory is protected from erasing
+                        continue;
+                    }
                     if (old != null) old.territory.remove(chunk);
                     changed++;
                 }
@@ -559,6 +645,10 @@ public class PoliticsManager extends PersistentState {
                 }
                 if (previous != null) {
                     PoliticalState old = states.get(previous);
+                    if (old != null && old.locked) {
+                        chunkOwner.put(chunk, previous); // never transfer a locked state's chunks
+                        continue;
+                    }
                     if (old != null) old.territory.remove(chunk);
                 }
                 target.territory.add(chunk);
@@ -566,6 +656,11 @@ public class PoliticsManager extends PersistentState {
             }
         }
         if (changed > 0) {
+            // A county chunk cannot survive outside its parent state's newly painted border.
+            for (County county : counties.values()) {
+                county.territory.removeIf(chunk -> !chunkOwner.containsKey(chunk));
+            }
+            rebuildOwners();
             markDirty();
         }
         return changed;
@@ -576,39 +671,55 @@ public class PoliticsManager extends PersistentState {
         int centerX = player.getChunkPos().x;
         int centerZ = player.getChunkPos().z;
         StateMapData data = new StateMapData(centerX, centerZ, radius);
-        for (PoliticalState state : states.values()) {
-            data.states.add(new StateMapData.StateInfo(state.id, state.name, state.getColor(), state.drawn, state.villageIds.size()));
-        }
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dz = -radius; dz <= radius; dz++) {
-                long key = StateMapData.key(centerX + dx, centerZ + dz);
-                Integer owner = chunkOwner.get(key);
-                if (owner != null) {
-                    data.owners.put(key, owner);
-                }
-            }
-        }
-        Map<Integer, Integer> villagesInCounty = new HashMap<>();
+        Map<Integer, PartyTally> stateTallies = new HashMap<>();
+        Map<Integer, PartyTally> countyTallies = new HashMap<>();
+        Map<Integer, Integer> stateVillageCounts = new HashMap<>();
+        Map<Integer, Integer> countyVillageCounts = new HashMap<>();
         for (Village village : VillageManager.get(world)) {
-            if (village.isVillage()) villagesInCounty.merge(village.getPolitics().countyId, 1, Integer::sum);
-        }
-        for (County county : counties.values()) {
-            data.counties.add(new StateMapData.StateInfo(county.id, county.name + " County", county.color, true, villagesInCounty.getOrDefault(county.id, 0)));
-        }
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dz = -radius; dz <= radius; dz++) {
-                long key = StateMapData.key(centerX + dx, centerZ + dz);
-                Integer owner = countyOwner.get(key);
-                if (owner != null) data.countyOwners.put(key, owner);
-                if (exploredChunks.contains(key)) data.explored.add(key);
+            if (!village.isVillage()) continue;
+            PartyTally residents = village.tallyAll();
+            int stateId = village.getPolitics().stateId;
+            int countyId = village.getPolitics().countyId;
+            if (stateId >= 0) {
+                stateTallies.computeIfAbsent(stateId, ignored -> new PartyTally()).add(residents);
+                stateVillageCounts.merge(stateId, 1, Integer::sum);
             }
+            if (countyId >= 0) {
+                // County partisan lean is based on the actual eligible electorate, not every
+                // resident (children are excluded just as they are in county elections).
+                PartyTally countyVoters = new PartyTally();
+                village.getResidentPolitics().values().stream()
+                        .filter(ResidentPolitics::adult)
+                        .forEach(resident -> countyVoters.add(resident.party()));
+                countyTallies.computeIfAbsent(countyId, ignored -> new PartyTally()).add(countyVoters);
+                countyVillageCounts.merge(countyId, 1, Integer::sum);
+            }
+        }
+        for (PoliticalState state : states.values()) {
+            PartyTally tally = stateTallies.getOrDefault(state.id, new PartyTally());
+            data.states.add(new StateMapData.StateInfo(state.id, state.name, state.getColor(), state.drawn,
+                    stateVillageCounts.getOrDefault(state.id, state.villageIds.size()), tally.getLean(), tally.getLeadLabel(), state.locked));
+        }
+        // Publish county electorate tallies to the client. This was previously calculated but
+        // never copied into StateMapData, leaving the county layer without real lean values.
+        for (County county : counties.values()) {
+            PartyTally tally = countyTallies.getOrDefault(county.id, new PartyTally());
+            data.counties.add(new StateMapData.StateInfo(county.id, county.name, county.color, true,
+                    countyVillageCounts.getOrDefault(county.id, 0), tally.getLean(), tally.getLeadLabel()));
+        }
+        // Send the complete explored political atlas, not just a small square around the player.
+        // This allows the client to pan and zoom far out without losing state or county fills.
+        data.owners.putAll(chunkOwner);
+        data.countyOwners.putAll(countyOwner);
+        for (long key : exploredChunks) {
+            data.explored.add(key);
+            int[] terrain = exploredTerrain.get(key);
+            if (terrain != null) data.terrainSamples.put(key, terrain);
         }
         for (Village village : VillageManager.get(world)) {
             if (!village.isVillage()) continue;
             Vec3i c = village.getCenter();
-            if (Math.abs((c.getX() >> 4) - centerX) <= radius + 2 && Math.abs((c.getZ() >> 4) - centerZ) <= radius + 2) {
-                data.towns.add(new StateMapData.TownInfo(village.getName(), c.getX(), c.getZ()));
-            }
+            data.towns.add(new StateMapData.TownInfo(village.getName(), c.getX(), c.getZ()));
         }
         return data;
     }
@@ -653,6 +764,10 @@ public class PoliticsManager extends PersistentState {
         }
         int changed = 0;
         for (long chunk : chunks) {
+            // A county may only claim land already assigned to a state.
+            if (!erase && !chunkOwner.containsKey(chunk)) {
+                continue;
+            }
             if (erase) {
                 Integer previous = countyOwner.remove(chunk);
                 if (previous != null) {
@@ -1068,6 +1183,7 @@ public class PoliticsManager extends PersistentState {
         for (int i = 0; i < n; i++) {
             state.villageDistricts.put(villages.get(i).getId(), renumber.get(assign[i]));
         }
+        rebuildDistrictGrid(state);
     }
 
     private static void assignNearest(double[] x, double[] z, double[] cx, double[] cz, int[] assign) {

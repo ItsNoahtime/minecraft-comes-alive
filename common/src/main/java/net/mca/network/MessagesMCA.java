@@ -25,6 +25,7 @@ public interface MessagesMCA {
         NetworkHandler.registerMessage(PaintStateChunksMessage.class);
         NetworkHandler.registerMessage(CreateStateMessage.class);
         NetworkHandler.registerMessage(DeleteStateMessage.class);
+        NetworkHandler.registerMessage(ToggleStateLockMessage.class);
         NetworkHandler.registerMessage(StateMapResponse.class);
         NetworkHandler.registerMessage(GetFamilyTreeRequest.class);
         NetworkHandler.registerMessage(GetFamilyTreeResponse.class);
