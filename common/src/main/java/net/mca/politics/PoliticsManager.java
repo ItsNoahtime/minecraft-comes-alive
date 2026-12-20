@@ -27,8 +27,9 @@ import java.util.stream.Collectors;
 public class PoliticsManager extends PersistentState {
     private static final long DAY = 24000L;
     private static final int REFRESH_INTERVAL = 200;
-    private static final int MAX_REPRESENTATIVES = 5;
-    private static final int PEOPLE_PER_REPRESENTATIVE = 8;
+    private static final int MIN_DISTRICTS = 5;
+    private static final int MAX_DISTRICTS = 100;
+    private static final long REDISTRICT_INTERVAL_DAYS = 28;
 
     private static final String[] STATE_NAMES = {
             "Aldermere", "Brightwater", "Cinderfall", "Dunmere", "Eastvale", "Frostmoor", "Greenhollow", "Highcrest",
@@ -219,7 +220,9 @@ public class PoliticsManager extends PersistentState {
             p.local = null;
         }
         village.markDirty();
-        assignDistricts(state);
+        if (state.nextRedistrictDay == 0) {
+            assignDistricts(state);
+        }
     }
 
     private String pickStateName() {
@@ -232,13 +235,27 @@ public class PoliticsManager extends PersistentState {
         return STATE_NAMES[world.random.nextInt(STATE_NAMES.length)] + " " + (lastStateId + 1);
     }
 
+    /**
+     * Initial / scheduled district allocation. A state starts with at least five districts;
+     * after its population passes each additional 1,000-resident threshold, another district is added.
+     * District assignment is deterministic so it does not reshuffle on every politics refresh.
+     */
     private void assignDistricts(PoliticalState state) {
         List<Integer> ids = new ArrayList<>(state.villageIds);
         Collections.sort(ids);
+        int population = 0;
+        VillageManager manager = VillageManager.get(world);
+        for (int id : ids) {
+            population += manager.getOrEmpty(id).map(Village::getPopulation).orElse(0);
+        }
+        int districtCount = Math.max(MIN_DISTRICTS, (population + 999) / 1000);
+        districtCount = Math.min(MAX_DISTRICTS, districtCount);
         state.villageDistricts.clear();
-        int seats = Math.max(1, Math.min(ids.size(), MAX_REPRESENTATIVES));
         for (int i = 0; i < ids.size(); i++) {
-            state.villageDistricts.put(ids.get(i), i % seats);
+            state.villageDistricts.put(ids.get(i), i % districtCount);
+        }
+        if (state.nextRedistrictDay == 0) {
+            state.nextRedistrictDay = world.getTimeOfDay() / DAY + REDISTRICT_INTERVAL_DAYS;
         }
     }
 
@@ -283,18 +300,25 @@ public class PoliticsManager extends PersistentState {
                 state.governor = null;
             }
             state.senators.removeIf(o -> !present.contains(o.id()));
+            state.districtSenators.values().removeIf(o -> !present.contains(o.id()));
             state.representatives.values().removeIf(o -> !present.contains(o.id()));
 
             int districts = state.getDistrictCount();
-            vacancy |= state.governor == null || state.senators.size() < 2 || state.representatives.size() < districts;
+            vacancy |= state.governor == null || state.districtSenators.size() < districts || state.representatives.size() < districts;
 
             if (everyone.isEmpty() || (!vacancy && day < state.nextElectionDay)) {
                 continue;
             }
             boolean fullCycle = day >= state.nextElectionDay;
 
-            assignDistricts(state);
+            if (day >= state.nextRedistrictDay) {
+                assignDistricts(state);
+                state.nextRedistrictDay = day + REDISTRICT_INTERVAL_DAYS;
+            }
             districts = state.getDistrictCount();
+            final int activeDistrictCount = districts;
+            state.representatives.keySet().removeIf(d -> d >= activeDistrictCount);
+            state.districtSenators.keySet().removeIf(d -> d >= activeDistrictCount);
 
             Set<UUID> taken = new HashSet<>();
 
@@ -310,28 +334,32 @@ public class PoliticsManager extends PersistentState {
                 taken.add(state.governor.id());
             }
 
-            // two senators, elected state wide
-            if (fullCycle || state.senators.size() < 2) {
-                List<Official> previous = new ArrayList<>(state.senators);
-                if (fullCycle) {
-                    state.senators.clear();
+            // One state senator per congressional district. Each seat is elected by that district's voters.
+            state.districtSenators.keySet().removeIf(d -> d >= activeDistrictCount);
+            for (int district = 0; district < districts; district++) {
+                final int d = district;
+                List<Village> inDistrict = members.stream()
+                        .filter(v -> state.villageDistricts.getOrDefault(v.getId(), -1) == d)
+                        .toList();
+                List<Voter> districtVoters = adults(inDistrict);
+                Official incumbent = state.districtSenators.get(d);
+                if (!fullCycle && incumbent != null && present.contains(incumbent.id())) {
+                    taken.add(incumbent.id());
+                    continue;
+                }
+                Official senator = holdElection(Office.SENATOR, districtVoters, incumbent, taken);
+                if (senator != null) {
+                    state.districtSenators.put(d, senator);
+                    taken.add(senator.id());
+                    announceAll("politics.event.senator_elected", senator.name(),
+                            Text.translatable(senator.party().getTranslationKey()), state.name);
                 } else {
-                    // only fill the empty seats, sitting senators keep theirs
-                    state.senators.forEach(o -> taken.add(o.id()));
+                    state.districtSenators.remove(d);
                 }
-                for (int seat = state.senators.size(); seat < 2; seat++) {
-                    Official incumbent = fullCycle && seat < previous.size() ? previous.get(seat) : null;
-                    Official senator = holdElection(Office.SENATOR, everyone, incumbent, taken);
-                    if (senator != null) {
-                        state.senators.add(senator);
-                        taken.add(senator.id());
-                        announceAll("politics.event.senator_elected", senator.name(),
-                                Text.translatable(senator.party().getTranslationKey()), state.name);
-                    }
-                }
-            } else {
-                state.senators.forEach(o -> taken.add(o.id()));
             }
+            state.senators.clear();
+            state.districtSenators.entrySet().stream().sorted(Map.Entry.comparingByKey())
+                    .forEach(entry -> state.senators.add(entry.getValue()));
 
             // one representative per district, elected by that district's villages
             for (int district = 0; district < districts; district++) {
@@ -444,9 +472,9 @@ public class PoliticsManager extends PersistentState {
 
         for (Voter voter : voters) {
             Party own = voter.politics().party();
-            float loyalty = 0.35f + 0.6f * voter.politics().conviction() / 100.0f;
+            float loyalty = 0.55f + 0.44f * voter.politics().conviction() / 100.0f;
             if (own == Party.INDEPENDENT) {
-                loyalty = 0.25f;
+                loyalty = 0.12f;
             }
 
             Party choice;
@@ -583,17 +611,17 @@ public class PoliticsManager extends PersistentState {
      * regions develop a distinct lean instead of every village being a perfect coin flip.
      */
     public static Party pickParty(Random random, Optional<Village> village) {
-        float d = 40.0f;
-        float r = 40.0f;
-        float i = 20.0f;
+        float d = 48.0f;
+        float r = 48.0f;
+        float i = 4.0f;
 
         if (village.isPresent()) {
             PartyTally tally = village.get().tallyAll();
             if (tally.total() > 0) {
-                float weight = 60.0f / tally.total();
+                float weight = 120.0f / tally.total();
                 d += tally.democrats * weight;
                 r += tally.republicans * weight;
-                i += tally.independents * weight;
+                i += tally.independents * weight * 0.45f;
             }
         }
 

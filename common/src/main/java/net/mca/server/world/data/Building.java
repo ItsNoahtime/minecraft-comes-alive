@@ -44,6 +44,16 @@ public class Building implements Serializable {
     private boolean strictScan;
     private long lastScan;
 
+    // Persisted business/property simulation data. Empty businessName means this is not a business.
+    private String businessName = "";
+    private String businessOwner = "";
+    private int businessFunds = 250;
+    private int weeklyRevenue = 0;
+    private int employeeCount = 0;
+    private int propertyValue = 0;
+    private boolean businessOpen = true;
+    private long lastEconomicUpdate = 0;
+
     public Building() {
     }
 
@@ -93,6 +103,14 @@ public class Building implements Serializable {
         type = v.getString("type");
 
         strictScan = v.getBoolean("strictScan");
+        businessName = v.getString("businessName");
+        businessOwner = v.getString("businessOwner");
+        businessFunds = v.contains("businessFunds") ? Math.max(0, v.getInt("businessFunds")) : 250;
+        weeklyRevenue = v.getInt("weeklyRevenue");
+        employeeCount = Math.max(0, v.getInt("employeeCount"));
+        propertyValue = Math.max(0, v.getInt("propertyValue"));
+        businessOpen = !v.contains("businessOpen") || v.getBoolean("businessOpen");
+        lastEconomicUpdate = v.getLong("lastEconomicUpdate");
 
         blocks.putAll(NbtHelper.toMap(v.getCompound("blocks2"),
                 Identifier::new,
@@ -118,6 +136,14 @@ public class Building implements Serializable {
         v.putBoolean("isTypeForced", isTypeForced);
         v.putString("type", type);
         v.putBoolean("strictScan", strictScan);
+        v.putString("businessName", businessName);
+        v.putString("businessOwner", businessOwner);
+        v.putInt("businessFunds", businessFunds);
+        v.putInt("weeklyRevenue", weeklyRevenue);
+        v.putInt("employeeCount", employeeCount);
+        v.putInt("propertyValue", propertyValue);
+        v.putBoolean("businessOpen", businessOpen);
+        v.putLong("lastEconomicUpdate", lastEconomicUpdate);
 
         NbtCompound b = new NbtCompound();
         NbtHelper.fromMap(
@@ -474,4 +500,39 @@ public class Building implements Serializable {
         int minBlocks = bt.getMinBlocks();
         return minBlocks == 0 || getBlockCount() >= minBlocks;
     }
+
+    public String getBusinessName() { return businessName; }
+    public String getBusinessOwner() { return businessOwner; }
+    public int getBusinessFunds() { return businessFunds; }
+    public int getWeeklyRevenue() { return weeklyRevenue; }
+    public int getEmployeeCount() { return employeeCount; }
+    public int getPropertyValue() { return propertyValue; }
+    public boolean isBusinessOpen() { return businessOpen; }
+    public long getLastEconomicUpdate() { return lastEconomicUpdate; }
+
+    public void initializeBusiness(String name, String owner, int value, int employees, long now) {
+        if (!businessName.isEmpty()) return;
+        businessName = name;
+        businessOwner = owner;
+        propertyValue = Math.max(100, value);
+        employeeCount = Math.max(1, employees);
+        businessFunds = Math.max(100, value / 4);
+        businessOpen = true;
+        lastEconomicUpdate = now;
+    }
+
+    public void updateBusiness(String owner, int funds, int revenue, int employees, int value,
+                               boolean open, long now) {
+        if (businessName.isEmpty()) return;
+        if ((businessOwner.isEmpty() || businessOwner.equals("Local proprietor")) && owner != null && !owner.isBlank()) {
+            businessOwner = owner;
+        }
+        businessFunds = Math.max(0, funds);
+        weeklyRevenue = Math.max(0, revenue);
+        employeeCount = Math.max(0, employees);
+        propertyValue = Math.max(0, value);
+        businessOpen = open;
+        lastEconomicUpdate = now;
+    }
+
 }

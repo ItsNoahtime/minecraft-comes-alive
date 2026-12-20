@@ -1,0 +1,12 @@
+{
+  "color": "ff6fa86f",
+  "visible": true,
+  "priority": 5,
+  "blocks": {
+    "minecraft:barrel": 1,
+    "minecraft:chest": 1,
+    "minecraft:oak_sign": 1
+  },
+  "iconU": 2,
+  "iconV": 1
+}

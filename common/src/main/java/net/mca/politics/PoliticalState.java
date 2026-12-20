@@ -17,9 +17,12 @@ public class PoliticalState {
     public final List<Integer> villageIds = new ArrayList<>();
     public Official governor = null;
     public final List<Official> senators = new ArrayList<>();
+    public final Map<Integer, Official> districtSenators = new HashMap<>();
     public final Map<Integer, Official> representatives = new HashMap<>();
     public final Map<Integer, Integer> villageDistricts = new HashMap<>();
     public long nextElectionDay = 0;
+    /** State legislative districts are redrawn on a 28-day cycle. */
+    public long nextRedistrictDay = 0;
 
     public PoliticalState(int id, String name) {
         this.id = id;
@@ -31,6 +34,7 @@ public class PoliticalState {
         name = nbt.getString("name");
         localStyle = nbt.getInt("localStyle") == Office.SUPERVISOR.ordinal() ? Office.SUPERVISOR : Office.MAYOR;
         nextElectionDay = nbt.getLong("nextElectionDay");
+        nextRedistrictDay = nbt.contains("nextRedistrictDay") ? nbt.getLong("nextRedistrictDay") : 0;
 
         for (int v : nbt.getIntArray("villages")) {
             villageIds.add(v);
@@ -40,8 +44,18 @@ public class PoliticalState {
         }
         NbtList sen = nbt.getList("senators", NbtElement.COMPOUND_TYPE);
         for (int i = 0; i < sen.size(); i++) {
-            senators.add(Official.load(sen.getCompound(i)));
+            Official official = Official.load(sen.getCompound(i));
+            senators.add(official);
+            districtSenators.put(i, official);
         }
+        NbtList districtSenatorList = nbt.getList("districtSenators", NbtElement.COMPOUND_TYPE);
+        for (int i = 0; i < districtSenatorList.size(); i++) {
+            NbtCompound entry = districtSenatorList.getCompound(i);
+            districtSenators.put(entry.getInt("district"), Official.load(entry.getCompound("official")));
+        }
+        senators.clear();
+        districtSenators.entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .forEach(entry -> senators.add(entry.getValue()));
         NbtList reps = nbt.getList("representatives", NbtElement.COMPOUND_TYPE);
         for (int i = 0; i < reps.size(); i++) {
             NbtCompound entry = reps.getCompound(i);
@@ -60,6 +74,7 @@ public class PoliticalState {
         nbt.putString("name", name);
         nbt.putInt("localStyle", localStyle.ordinal());
         nbt.putLong("nextElectionDay", nextElectionDay);
+        nbt.putLong("nextRedistrictDay", nextRedistrictDay);
         nbt.putIntArray("villages", villageIds);
         if (governor != null) {
             nbt.put("governor", governor.save());
@@ -67,6 +82,15 @@ public class PoliticalState {
         NbtList sen = new NbtList();
         senators.forEach(s -> sen.add(s.save()));
         nbt.put("senators", sen);
+
+        NbtList districtSenatorList = new NbtList();
+        districtSenators.forEach((district, official) -> {
+            NbtCompound entry = new NbtCompound();
+            entry.putInt("district", district);
+            entry.put("official", official.save());
+            districtSenatorList.add(entry);
+        });
+        nbt.put("districtSenators", districtSenatorList);
 
         NbtList reps = new NbtList();
         representatives.forEach((district, official) -> {
@@ -89,6 +113,6 @@ public class PoliticalState {
     }
 
     public int getDistrictCount() {
-        return villageDistricts.values().stream().mapToInt(i -> i + 1).max().orElse(0);
+        return Math.max(5, villageDistricts.values().stream().mapToInt(i -> i + 1).max().orElse(0));
     }
 }

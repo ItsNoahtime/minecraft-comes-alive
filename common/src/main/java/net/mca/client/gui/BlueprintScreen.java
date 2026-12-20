@@ -539,6 +539,18 @@ public class BlueprintScreen extends ExtendedScreen {
             lines.add(Text.literal(name));
         }
 
+        //NPC-owned commercial property details
+        if (!hoverBuilding.getBusinessName().isEmpty()) {
+            lines.add(Text.literal(hoverBuilding.getBusinessName()).formatted(Formatting.GOLD));
+            lines.add(Text.literal("Owner: " + hoverBuilding.getBusinessOwner()));
+            lines.add(Text.literal("Status: " + (hoverBuilding.isBusinessOpen() ? "Open" : "Closed"))
+                    .formatted(hoverBuilding.isBusinessOpen() ? Formatting.GREEN : Formatting.RED));
+            lines.add(Text.literal("Employees: " + hoverBuilding.getEmployeeCount()));
+            lines.add(Text.literal("Weekly revenue: $" + hoverBuilding.getWeeklyRevenue()));
+            lines.add(Text.literal("Business funds: $" + hoverBuilding.getBusinessFunds()));
+            lines.add(Text.literal("Property value: $" + hoverBuilding.getPropertyValue()));
+        }
+
         //party mix of the residents
         PartyTally mix = village.tallyBuilding(hoverBuilding);
         if (mix.total() > 0) {
@@ -867,8 +879,27 @@ public class BlueprintScreen extends ExtendedScreen {
             y += line;
         }
 
-        //seats
+        //local economy and NPC-owned businesses
+        int commercial = 0;
+        int open = 0;
+        int closed = 0;
+        int jobs = 0;
+        for (Building building : village.getBuildings().values()) {
+            if (!building.getBusinessName().isEmpty()) {
+                commercial++;
+                if (building.isBusinessOpen()) open++; else closed++;
+                jobs += building.getEmployeeCount();
+            }
+        }
         y += 3;
+        context.drawTextWithShadow(textRenderer, Text.literal("LOCAL ECONOMY"), x, y, 0xffe4c879);
+        y += line;
+        context.drawTextWithShadow(textRenderer, Text.literal("Businesses: " + commercial + "  Open: " + open + "  Closed: " + closed), x, y, 0xffffffff);
+        y += line;
+        context.drawTextWithShadow(textRenderer, Text.literal("Estimated local jobs: " + jobs), x, y, 0xffcccccc);
+        y += line;
+
+        //seats
         if (politics.senateSeats.total() > 0) {
             context.drawTextWithShadow(textRenderer, Text.translatable("gui.politics.congress.senate", politics.senateSeats.democrats, politics.senateSeats.republicans, politics.senateSeats.independents).formatted(Formatting.GRAY), x, y, 0xffffffff);
             y += line;
