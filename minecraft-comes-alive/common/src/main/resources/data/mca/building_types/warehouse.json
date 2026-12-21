@@ -1,0 +1,11 @@
+{
+  "color": "ff8899aa",
+  "visible": true,
+  "priority": 6,
+  "blocks": {
+    "minecraft:barrel": 12,
+    "minecraft:chain": 2
+  },
+  "iconU": 3,
+  "iconV": 1
+}

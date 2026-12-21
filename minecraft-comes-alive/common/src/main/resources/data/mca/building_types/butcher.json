@@ -1,0 +1,10 @@
+{
+  "color": "ffaaaaaa",
+  "visible": true,
+  "priority": 1,
+  "blocks": {
+    "minecraft:smoker": 1
+  },
+  "iconU": 4,
+  "iconV": 2
+}

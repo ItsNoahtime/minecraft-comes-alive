@@ -1,0 +1,12 @@
+{
+  "color": "ffc8704a",
+  "visible": true,
+  "priority": 2,
+  "blocks": {
+    "minecraft:decorated_pot": 2,
+    "#minecraft:banners": 2,
+    "minecraft:chiseled_bookshelf": 1
+  },
+  "iconU": 10,
+  "iconV": 3
+}

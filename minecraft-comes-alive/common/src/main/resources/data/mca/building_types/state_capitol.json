@@ -1,0 +1,13 @@
+{
+  "color": "ffb89b55",
+  "visible": true,
+  "priority": 10,
+  "blocks": {
+    "minecraft:bell": 1,
+    "minecraft:lectern": 2,
+    "minecraft:bookshelf": 4,
+    "minecraft:quartz_pillar": 2
+  },
+  "iconU": 1,
+  "iconV": 2
+}

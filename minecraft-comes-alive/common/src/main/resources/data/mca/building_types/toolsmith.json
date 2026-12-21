@@ -1,0 +1,10 @@
+{
+  "color": "ffaaaaaa",
+  "visible": true,
+  "priority": 1,
+  "blocks": {
+    "minecraft:smithing_table": 1
+  },
+  "iconU": 11,
+  "iconV": 2
+}

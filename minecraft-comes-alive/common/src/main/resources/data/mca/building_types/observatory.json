@@ -1,0 +1,12 @@
+{
+  "color": "ff5a6aa8",
+  "visible": true,
+  "priority": 2,
+  "blocks": {
+    "minecraft:lightning_rod": 1,
+    "minecraft:cartography_table": 1,
+    "minecraft:daylight_detector": 1
+  },
+  "iconU": 7,
+  "iconV": 3
+}

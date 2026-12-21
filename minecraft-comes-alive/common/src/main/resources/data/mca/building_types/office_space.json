@@ -1,0 +1,12 @@
+{
+  "color": "ff688dbd",
+  "visible": true,
+  "priority": 5,
+  "blocks": {
+    "minecraft:lectern": 1,
+    "minecraft:bookshelf": 2,
+    "minecraft:oak_sign": 1
+  },
+  "iconU": 2,
+  "iconV": 2
+}

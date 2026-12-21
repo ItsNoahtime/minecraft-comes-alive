@@ -1,0 +1,12 @@
+{
+  "color": "ff8899aa",
+  "visible": true,
+  "priority": 6,
+  "blocks": {
+    "minecraft:hopper": 1,
+    "minecraft:smoker": 2,
+    "minecraft:barrel": 1
+  },
+  "iconU": 3,
+  "iconV": 2
+}

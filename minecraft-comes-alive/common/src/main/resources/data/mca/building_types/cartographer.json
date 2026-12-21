@@ -1,0 +1,10 @@
+{
+  "color": "ffaaaaaa",
+  "visible": true,
+  "priority": 1,
+  "blocks": {
+    "minecraft:cartography_table": 1
+  },
+  "iconU": 6,
+  "iconV": 2
+}

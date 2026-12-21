@@ -1,0 +1,26 @@
+pluginManagement {
+    repositories {
+        maven {
+            name = 'Fabric'
+            url = 'https://maven.fabricmc.net/'
+        }
+        maven {
+            name = 'Architectury'
+            url = "https://maven.architectury.dev/"
+        }
+        maven {
+            name = 'Forge'
+            url = "https://files.minecraftforge.net/maven/"
+        }
+        gradlePluginPortal()
+    }
+}
+
+include('common')
+include('fabric')
+include('quilt')
+include('forge')
+
+enableFeaturePreview("NO_IMPLICIT_LOOKUP_IN_PARENT_PROJECTS")
+
+rootProject.name = 'minecraft-comes-alive'

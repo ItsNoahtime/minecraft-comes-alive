@@ -1,0 +1,13 @@
+{
+  "color": "ffffaa55",
+  "visible": true,
+  "priority": 2,
+  "blocks": {
+    "minecraft:smoker": 1,
+    "minecraft:barrel": 1,
+    "minecraft:crafting_table": 1,
+    "minecraft:campfire": 1
+  },
+  "iconU": 3,
+  "iconV": 2
+}
