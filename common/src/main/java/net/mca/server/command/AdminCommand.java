@@ -62,6 +62,7 @@ public class AdminCommand {
                 .then(register("removeVillage").then(CommandManager.argument("name", StringArgumentType.string()).executes(AdminCommand::removeVillage)))
                 .then(register("buildingProcessingRate").then(CommandManager.argument("cooldown", IntegerArgumentType.integer()).executes(AdminCommand::buildingProcessingRate)))
                 .then(register("election", AdminCommand::runPoliticsElection))
+                .then(register("electionResults", AdminCommand::showElectionResults))
                 .then(register("redistrict", AdminCommand::redistrictPolitics))
                 .then(register("officialsToTown", AdminCommand::bringOfficialsToTown))
                 .then(register("rally", AdminCommand::holdPoliticalRally))
@@ -82,6 +83,20 @@ public class AdminCommand {
     private static int runPoliticsElection(CommandContext<ServerCommandSource> ctx) {
         PoliticsManager.get(ctx.getSource().getWorld()).runAdministratorElection();
         success("Forced local and state elections. Results use the current resident party and conviction data.", ctx);
+        return 1;
+    }
+
+
+    private static int showElectionResults(CommandContext<ServerCommandSource> ctx) {
+        PoliticsManager politics = PoliticsManager.get(ctx.getSource().getWorld());
+        for (PoliticalState state : politics.getStates()) {
+            success(state.name + " — recorded actual simulated ballots:", ctx);
+            if (state.latestElectionResults.isEmpty()) success("  No state or district ballot records yet.", ctx);
+            state.latestElectionResults.forEach((office, result) -> success("  " + office + ": " + result, ctx));
+        }
+        for (County county : politics.getCounties()) {
+            success(county.name + " County — " + county.latestElectionResults, ctx);
+        }
         return 1;
     }
 

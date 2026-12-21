@@ -101,6 +101,8 @@ public class Building implements Serializable {
 
         isTypeForced = v.getBoolean("isTypeForced");
         type = v.getString("type");
+        // Existing worlds that used Bookkeeper retain the registered building but now classify it as a Pizzeria.
+        if ("bookkeeper".equals(type)) type = "pizzeria";
 
         strictScan = v.getBoolean("strictScan");
         businessName = v.getString("businessName");
@@ -423,7 +425,7 @@ public class Building implements Serializable {
     }
 
     public void setType(String type) {
-        this.type = type;
+        this.type = "bookkeeper".equals(type) ? "pizzeria" : type;
     }
 
     public void setTypeForced(boolean forced) {

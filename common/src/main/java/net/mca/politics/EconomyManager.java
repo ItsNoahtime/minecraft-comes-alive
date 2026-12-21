@@ -153,7 +153,7 @@ public class EconomyManager extends PersistentState {
     private static boolean isCommercial(String type) {
         return type.equals("commercial_space") || type.equals("office_space") || type.equals("music_store")
                 || type.equals("bakery") || type.equals("butcher") || type.equals("blacksmith")
-                || type.equals("toolsmith") || type.equals("weaving_mill") || type.equals("bookkeeper")
+                || type.equals("toolsmith") || type.equals("weaving_mill") || type.equals("pizzeria")
                 || type.equals("mason") || type.equals("cartographer") || type.equals("fletcher")
                 || type.equals("armorer") || type.equals("weaponsmith") || type.equals("leatherworker");
     }

@@ -58,6 +58,8 @@ public class PoliticsManager extends PersistentState {
     private final Map<Long, int[]> exploredTerrain = new HashMap<>();
     private final Map<UUID, Integer> lastBorderCounty = new HashMap<>();
     private int lastCountyId = 0;
+    /** Set by holdElection and consumed immediately by the office-specific election caller. */
+    private String lastElectionBallotSummary = "No ballots recorded.";
 
     private static final String[] COUNTY_NAMES = {
             "Fox", "Maple", "Granite", "Willow", "Copper", "Raven", "Amber", "Cedar", "Harbor", "Lantern", "Marlow", "Briar",
@@ -129,6 +131,10 @@ public class PoliticsManager extends PersistentState {
 
     public Collection<PoliticalState> getStates() {
         return states.values();
+    }
+
+    public Collection<County> getCounties() {
+        return counties.values();
     }
 
     /** Administrator-triggered election. Uses the same candidate and voter rules as scheduled elections. */
@@ -868,11 +874,14 @@ public class PoliticsManager extends PersistentState {
                 if (village.getPolitics().local != null) taken.add(village.getPolitics().local.id());
             }
             Official elected = holdElection(Office.COUNTY_EXECUTIVE, voters, county.executive, taken);
+            county.latestElectionResults = lastElectionBallotSummary;
             if (elected != null) {
                 county.executive = elected;
+                county.latestElectionResults = elected.name() + " won with " + elected.votePercent() + "%; " + lastElectionBallotSummary;
                 county.nextElectionDay = day + Math.max(1, Config.getInstance().politicsElectionIntervalDays);
                 announceAll("politics.event.county_elected", elected.name(),
                         Text.translatable(elected.party().getTranslationKey()), elected.votePercent(), county.name);
+                announceAll("politics.event.news", county.name + " County election results: " + county.latestElectionResults);
             } else {
                 county.nextElectionDay = day + 1;
             }
@@ -1314,10 +1323,14 @@ public class PoliticsManager extends PersistentState {
         state.representatives.values().forEach(o -> house.add(o.party()));
         PartyTally senate = new PartyTally();
         state.senators.forEach(o -> senate.add(o.party()));
+        String ballotSummary = state.latestElectionResults.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .map(e -> e.getKey() + " ballots: " + e.getValue())
+                .collect(Collectors.joining("; "));
         String text = state.name + " election night: " + (state.governor == null ? "no governor, " : "Governor " + state.governor.name()
                 + " (" + partyWord(state.governor.party()) + "), ") + "House seats " + house.democrats + " D / " + house.republicans
                 + " R / " + house.independents + " I, Senate " + senate.democrats + " D / " + senate.republicans
-                + " R / " + senate.independents + " I.";
+                + " R / " + senate.independents + " I. Actual simulated ballots — " + ballotSummary + ".";
         state.recentPoliticalEvents.add(0, text);
         while (state.recentPoliticalEvents.size() > 8) state.recentPoliticalEvents.remove(state.recentPoliticalEvents.size() - 1);
         announceAll("politics.event.news", text);
@@ -1395,6 +1408,7 @@ public class PoliticsManager extends PersistentState {
                     continue;
                 }
                 Official representative = holdElection(Office.REPRESENTATIVE, residents, current, taken);
+                state.latestElectionResults.put("district-" + (district + 1), lastElectionBallotSummary);
                 if (representative != null) {
                     state.representatives.put(district, representative);
                     taken.add(representative.id());
@@ -1408,6 +1422,7 @@ public class PoliticsManager extends PersistentState {
             // the governor, elected by the whole state
             if (fullCycle || state.governor == null) {
                 Official governor = holdElection(Office.GOVERNOR, everyone, state.governor, taken);
+                state.latestElectionResults.put("governor", lastElectionBallotSummary);
                 if (governor != null) {
                     announceState(state, "politics.event.governor_elected", governor, state.name);
                     state.governor = governor;
@@ -1425,6 +1440,7 @@ public class PoliticsManager extends PersistentState {
                     continue;
                 }
                 Official senator = holdElection(Office.SENATOR, everyone, incumbent, taken);
+                state.latestElectionResults.put("senator-" + (seat + 1), lastElectionBallotSummary);
                 if (senator != null) {
                     state.districtSenators.put(seat, senator);
                     taken.add(senator.id());
@@ -1487,6 +1503,7 @@ public class PoliticsManager extends PersistentState {
      * own party, with loyalty depending on conviction, and sometimes swing or favor the incumbent.
      */
     private Official holdElection(Office office, List<Voter> voters, Official incumbent, Set<UUID> excluded) {
+        lastElectionBallotSummary = "No ballots counted (no eligible candidates).";
         Random random = world.random;
 
         // candidates, one per party
@@ -1550,7 +1567,12 @@ public class PoliticsManager extends PersistentState {
         int best = votes.values().stream().mapToInt(i -> i).max().orElse(0);
         List<Party> winners = votes.entrySet().stream().filter(e -> e.getValue() == best).map(Map.Entry::getKey).toList();
         Party winner = winners.get(random.nextInt(winners.size()));
-        int totalVotes = Math.max(1, votes.values().stream().mapToInt(i -> i).sum());
+        int countedVotes = votes.values().stream().mapToInt(i -> i).sum();
+        int totalVotes = Math.max(1, countedVotes);
+        lastElectionBallotSummary = "D " + votes.getOrDefault(Party.DEMOCRAT, 0)
+                + " / R " + votes.getOrDefault(Party.REPUBLICAN, 0)
+                + " / I " + votes.getOrDefault(Party.INDEPENDENT, 0)
+                + " (" + countedVotes + " ballots counted from " + voters.size() + " eligible adults)";
 
         Voter person = candidates.get(winner);
         return new Official(person.id(), person.name(), winner, office, Math.round(100.0f * best / totalVotes));

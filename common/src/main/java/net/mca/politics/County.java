@@ -16,6 +16,8 @@ public class County {
     public final Set<Long> territory = new HashSet<>();
     public Official executive = null;
     public long nextElectionDay = 0;
+    /** Last simulated county election: actual ballots counted by party, not voter registration totals. */
+    public String latestElectionResults = "No county election has been held yet.";
 
     public County(int id, String name, int color) {
         this.id = id;
@@ -28,6 +30,7 @@ public class County {
         name = nbt.getString("name");
         color = nbt.getInt("color");
         nextElectionDay = nbt.getLong("nextElectionDay");
+        latestElectionResults = nbt.contains("latestElectionResults") ? nbt.getString("latestElectionResults") : "No county election has been held yet.";
         if (nbt.contains("executive")) {
             executive = Official.load(nbt.getCompound("executive"));
         }
@@ -42,6 +45,7 @@ public class County {
         nbt.putString("name", name);
         nbt.putInt("color", color);
         nbt.putLong("nextElectionDay", nextElectionDay);
+        nbt.putString("latestElectionResults", latestElectionResults);
         if (executive != null) {
             nbt.put("executive", executive.save());
         }
