@@ -99,7 +99,7 @@ public interface EntityRelationship {
         }
         getFamilyEntry().updatePartner(spouse, state);
         applyFamilySurname(this, spouse);
-        EntityRelationship.of(spouse).ifPresent(relationship -> applyFamilySurname(relationship, this));
+        EntityRelationship.of(spouse).ifPresent(relationship -> applyFamilySurname(relationship, getWorld().getEntity(getUUID())));
     }
 
     /** Married female villagers take their spouse's surname while retaining their birth surname. */
