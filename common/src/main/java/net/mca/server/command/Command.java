@@ -14,7 +14,11 @@ import net.mca.entity.ai.chatAI.OpenAIChatAI;
 import net.mca.network.s2c.OpenGuiRequest;
 import net.mca.server.ServerInteractionManager;
 import net.mca.server.world.data.PlayerSaveData;
+import net.mca.server.world.data.Village;
+import net.mca.server.world.data.VillageManager;
+import net.mca.server.world.data.VillageDevelopmentManager;
 import net.minecraft.command.argument.EntityArgumentType;
+import net.minecraft.command.argument.IntegerArgumentType;
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -36,6 +40,11 @@ public class Command {
                 .then(register("propose").then(CommandManager.argument("target", EntityArgumentType.player()).executes(Command::propose)))
                 .then(register("accept").then(CommandManager.argument("target", EntityArgumentType.player()).executes(Command::accept)))
                 .then(register("proposals", Command::displayProposal))
+                .then(register("development")
+                        .then(CommandManager.literal("approve").then(CommandManager.argument("villageId", IntegerArgumentType.integer()).executes(c -> developmentDecision(c, true, false))))
+                        .then(CommandManager.literal("reject").then(CommandManager.argument("villageId", IntegerArgumentType.integer()).executes(c -> developmentDecision(c, false, false))))
+                        .then(CommandManager.literal("rezone").then(CommandManager.argument("villageId", IntegerArgumentType.integer()).executes(c -> developmentDecision(c, true, true))))
+                        .then(CommandManager.literal("rejectRezone").then(CommandManager.argument("villageId", IntegerArgumentType.integer()).executes(c -> developmentDecision(c, false, true)))))
                 .then(register("procreate", Command::procreate))
                 .then(register("separate", Command::separate))
                 .then(register("reject").then(CommandManager.argument("target", EntityArgumentType.player()).executes(Command::reject)))
@@ -272,6 +281,22 @@ public class Command {
         return 0;
     }
 
+
+
+    private static int developmentDecision(CommandContext<ServerCommandSource> ctx, boolean approve, boolean rezoning) {
+        ServerPlayerEntity player = ctx.getSource().getPlayer();
+        if (player == null) return 0;
+        int villageId = IntegerArgumentType.getInteger(ctx, "villageId");
+        Village village = VillageManager.get(player.getServerWorld()).getOrEmpty(villageId).orElse(null);
+        if (village == null || !player.getBlockPos().isWithinDistance(village.getRedevelopmentCenter(), 160)) {
+            player.sendMessage(Text.literal("This development proposal is no longer available nearby."), false);
+            return 0;
+        }
+        if (!VillageDevelopmentManager.decide(village, player, approve, rezoning)) {
+            player.sendMessage(Text.literal("There is no matching approval request for this site."), false);
+        }
+        return 1;
+    }
 
     private static ArgumentBuilder<ServerCommandSource, ?> register(String name, com.mojang.brigadier.Command<ServerCommandSource> cmd) {
         return CommandManager.literal(name).requires(cs -> cs.hasPermissionLevel(0)).executes(cmd);

@@ -1106,6 +1106,12 @@ public class PoliticsManager extends PersistentState {
             PartyTally tally = stateTallies.getOrDefault(state.id, new PartyTally());
             data.states.add(new StateMapData.StateInfo(state.id, state.name, state.getColor(), state.drawn,
                     stateVillageCounts.getOrDefault(state.id, state.villageIds.size()), tally.getLean(), tally.getLeadLabel(), state.locked));
+            if (state.latestElectionResults.isEmpty()) {
+                data.electionResults.add(state.name + ": No election results yet");
+            } else {
+                state.latestElectionResults.forEach((race, result) ->
+                        data.electionResults.add(state.name + " " + race + ": " + result));
+            }
         }
         // Publish county electorate tallies to the client. This was previously calculated but
         // never copied into StateMapData, leaving the county layer without real lean values.
@@ -1113,6 +1119,7 @@ public class PoliticsManager extends PersistentState {
             PartyTally tally = countyTallies.getOrDefault(county.id, new PartyTally());
             data.counties.add(new StateMapData.StateInfo(county.id, county.name, county.color, true,
                     countyVillageCounts.getOrDefault(county.id, 0), tally.getLean(), tally.getLeadLabel()));
+            data.electionResults.add(county.name + " County: " + county.latestElectionResults);
         }
         // Send the complete explored political atlas, not just a small square around the player.
         // This allows the client to pan and zoom far out without losing state or county fills.

@@ -411,6 +411,34 @@ public class StateMapScreen extends ExtendedScreen {
             if (cell >= 12) context.drawCenteredTextWithShadow(textRenderer, Text.literal(info.leanLabel), sx, sy + 7, 0xffe6e6e6);
         }
 
+        // Always-visible election results panel: election outcomes remain available on the map
+        // instead of being delivered only as chat announcements.
+        if (latest != null) {
+            int panelX = mapX + 6;
+            int panelY = mapY + 6;
+            int panelWidth = Math.min(250, Math.max(150, mapSize - 12));
+            int lineHeight = 11;
+            int visibleLines = Math.min(latest.electionResults.size() > 5 ? 4 : 5, latest.electionResults.size());
+            int panelHeight = 18 + Math.max(1, visibleLines + (latest.electionResults.size() > visibleLines ? 1 : 0)) * lineHeight;
+            context.fill(panelX, panelY, panelX + panelWidth, panelY + panelHeight, 0xd9101218);
+            context.fill(panelX, panelY, panelX + panelWidth, panelY + 1, 0xffd5b45c);
+            context.drawTextWithShadow(textRenderer, Text.literal("ELECTION RESULTS"), panelX + 5, panelY + 4, 0xffffd76a);
+            if (latest.electionResults.isEmpty()) {
+                context.drawTextWithShadow(textRenderer, Text.literal("No results recorded yet"), panelX + 5, panelY + 17, 0xffdddddd);
+            } else {
+                for (int i = 0; i < visibleLines; i++) {
+                    String result = textRenderer.trimToWidth(latest.electionResults.get(i), panelWidth - 10);
+                    context.drawTextWithShadow(textRenderer, Text.literal(result), panelX + 5,
+                            panelY + 17 + i * lineHeight, 0xffeeeeee);
+                }
+                if (latest.electionResults.size() > visibleLines) {
+                    context.drawTextWithShadow(textRenderer,
+                            Text.literal("+ " + (latest.electionResults.size() - visibleLines) + " more races"),
+                            panelX + 5, panelY + 17 + visibleLines * lineHeight, 0xffaaaaaa);
+                }
+            }
+        }
+
         // towns
         if (latest != null) {
             for (StateMapData.TownInfo town : latest.towns) {

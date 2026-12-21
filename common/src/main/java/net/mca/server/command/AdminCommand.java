@@ -57,6 +57,9 @@ public class AdminCommand {
                 .then(register("resetPlayerData", AdminCommand::resetPlayerData))
                 .then(register("resetMarriage", AdminCommand::resetMarriage))
                 .then(register("listVillages", AdminCommand::listVillages))
+                .then(CommandManager.literal("spawn")
+                        .then(CommandManager.literal("town").executes(ctx -> spawnTestSettlement(ctx, false)))
+                        .then(CommandManager.literal("city").executes(ctx -> spawnTestSettlement(ctx, true))))
                 .then(register("assumeNameDead").then(CommandManager.argument("name", StringArgumentType.string()).executes(AdminCommand::assumeNameDead)))
                 .then(register("assumeUuidDead").then(CommandManager.argument("uuid", UuidArgumentType.uuid()).executes(AdminCommand::assumeUuidDead)))
                 .then(register("removeVillageWithId").then(CommandManager.argument("id", IntegerArgumentType.integer()).executes(AdminCommand::removeVillageWithId)))
@@ -103,6 +106,23 @@ public class AdminCommand {
                         .then(CommandManager.literal("democrat").executes(ctx -> castBallot(ctx, Party.DEMOCRAT)))
                         .then(CommandManager.literal("republican").executes(ctx -> castBallot(ctx, Party.REPUBLICAN)))
                         .then(CommandManager.literal("independent").executes(ctx -> castBallot(ctx, Party.INDEPENDENT)))));
+    }
+
+    private static int spawnTestSettlement(CommandContext<ServerCommandSource> ctx, boolean city) {
+        ServerPlayerEntity player = ctx.getSource().getPlayer();
+        if (player == null) { fail("Run this command as a player while standing on suitable land.", ctx); return 0; }
+        ServerWorld world = ctx.getSource().getWorld();
+        // Keep the generated test settlement ahead of the player, using the direction they face.
+        double radians = Math.toRadians(player.getYaw());
+        int x = player.getBlockPos().getX() - (int)Math.round(Math.sin(radians) * 18.0);
+        int z = player.getBlockPos().getZ() + (int)Math.round(Math.cos(radians) * 18.0);
+        BlockPos origin = new BlockPos(x, player.getBlockPos().getY(), z);
+        if (!VillageDevelopmentManager.spawnTestSettlement(world, origin, city)) {
+            fail("Could not generate the test " + (city ? "city" : "town") + ". The road/building footprint needs loaded, reasonably level natural land; water crossings are bridged only when both banks fit the road corridor. Try another open location.", ctx);
+            return 0;
+        }
+        success("Generated a test " + (city ? "city" : "town") + " ahead of you. Building scans have been queued; the settlement registry will update as they process.", ctx);
+        return 1;
     }
 
     private static int castBallot(CommandContext<ServerCommandSource> ctx, Party party) {
@@ -707,6 +727,7 @@ public class AdminCommand {
         sendMessage(player, WHITE + " /mca-admin tax state|county id rate " + GOLD + " - Set a government tax rate (decimal fraction).");
         sendMessage(player, WHITE + " /mca-admin budget spend state|county id category amount " + GOLD + " - Spend treasury funds on public services.");
         sendMessage(player, WHITE + " /mca-admin building save|list|preview|place|delete " + GOLD + " - Manage saved custom building blueprints.");
+        sendMessage(player, WHITE + " /mca-admin spawn town|city " + GOLD + " - Generate a test town or city ahead of you (bridges over water where terrain allows).");
         sendMessage(player, WHITE + " /mca-admin listVillages " + GOLD + " - Prints a list of all villages.");
         sendMessage(player, WHITE + " /mca-admin removeVillage id" + GOLD + " - Removed a village with given ID.");
 

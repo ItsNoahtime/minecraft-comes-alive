@@ -1,6 +1,8 @@
 package net.mca.entity.ai.relationship;
 
 import net.mca.advancement.criterion.CriterionMCA;
+import net.mca.entity.VillagerLike;
+import net.mca.resources.Names;
 import net.mca.server.world.data.FamilyTree;
 import net.mca.server.world.data.FamilyTreeNode;
 import net.mca.server.world.data.PlayerSaveData;
@@ -96,6 +98,25 @@ public interface EntityRelationship {
             CriterionMCA.GENERIC_EVENT_CRITERION.trigger(spouseEntity, "marriage");
         }
         getFamilyEntry().updatePartner(spouse, state);
+        applyFamilySurname(this, spouse);
+        applyFamilySurname(spouse, this);
+    }
+
+    /** Married female villagers take their spouse's surname while retaining their birth surname. */
+    private static void applyFamilySurname(EntityRelationship person, Entity spouse) {
+        if (person == null || spouse == null || person.getFamilyEntry().gender() != Gender.FEMALE) return;
+        FamilyTreeNode personNode = person.getFamilyEntry();
+        FamilyTreeNode spouseNode = FamilyTree.get(person.getWorld()).getOrEmpty(spouse.getUuid()).orElse(null);
+        if (spouseNode == null) return;
+        String spouseSurname = Names.surnameOf(spouseNode.getName());
+        if (spouseSurname.isEmpty()) return;
+        if (personNode.getMaidenName().isEmpty()) {
+            personNode.setMaidenName(Names.surnameOf(personNode.getName()));
+        }
+        String marriedName = Names.withSurname(personNode.getName(), spouseSurname);
+        personNode.setName(marriedName);
+        Entity liveEntity = person.getWorld().getEntity(person.getUUID());
+        if (liveEntity instanceof VillagerLike villager) villager.setName(marriedName);
     }
 
     default void engage(Entity spouse) {

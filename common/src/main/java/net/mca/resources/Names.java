@@ -49,6 +49,36 @@ public class Names extends JsonDataLoader {
 
     static final Random random = Random.create();
 
+    // Broad, culturally neutral fallback pool. First names continue to come from
+    // the existing region-specific MCA name data; surnames are shared by families.
+    private static final String[] SURNAMES = {
+            "Anderson", "Bennett", "Brooks", "Campbell", "Carter", "Collins", "Cooper", "Davis",
+            "Edwards", "Foster", "Garcia", "Graham", "Gray", "Green", "Hall", "Harris", "Hayes",
+            "Henderson", "Hill", "Howard", "Jackson", "James", "Johnson", "Kelly", "King", "Lewis",
+            "Long", "Martin", "Miller", "Mitchell", "Morgan", "Nelson", "Parker", "Perry", "Phillips",
+            "Reed", "Richardson", "Roberts", "Robinson", "Rogers", "Ross", "Russell", "Scott", "Smith",
+            "Stewart", "Taylor", "Thomas", "Thompson", "Turner", "Walker", "Ward", "Washington", "White",
+            "Williams", "Wilson", "Wood", "Wright", "Young"
+    };
+
+    public static String pickCitizenSurname() {
+        return SURNAMES[random.nextInt(SURNAMES.length)];
+    }
+
+    public static String surnameOf(String fullName) {
+        if (fullName == null || fullName.isBlank()) return "";
+        int split = fullName.trim().lastIndexOf(' ');
+        return split < 0 ? "" : fullName.trim().substring(split + 1);
+    }
+
+    public static String withSurname(String firstOrFullName, String surname) {
+        String first = firstOrFullName == null ? "Unnamed" : firstOrFullName.trim();
+        String currentSurname = surnameOf(first);
+        if (!currentSurname.isEmpty()) first = first.substring(0, first.lastIndexOf(' '));
+        return first + " " + surname;
+    }
+
+
     public static String getCitizenNation(Entity entity) {
         if (Config.getInstance().useModernUSANamesOnly) {
             return "modernusa";

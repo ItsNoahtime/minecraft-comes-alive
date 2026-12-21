@@ -63,6 +63,16 @@ public class Village implements Iterable<Building> {
     private float marriageThreshold = 0.5f;
 
     private boolean autoScan = Config.getInstance().enableAutoScanByDefault;
+    // Automatic settlement growth is persisted so existing worlds are not regenerated on every load.
+    private int generatedDevelopmentLevel = 0;
+    private long lastDevelopmentAttempt = -24_000L;
+    // Persisted redevelopment project: 0=none, 1=awaiting approval, 2=site prep,
+    // 3=awaiting rezoning, 4=rezoned clearance, 5=construction.
+    private int redevelopmentStage = 0;
+    private long redevelopmentCenter = 0L;
+    private long redevelopmentStarted = 0L;
+    private int redevelopmentBuildProgress = 0;
+    private long lastRedevelopmentProposal = -168_000L;
 
     private BlockBoxExtended box = new BlockBoxExtended(0, 0, 0, 0, 0, 0);
 
@@ -108,6 +118,13 @@ public class Village implements Iterable<Building> {
         } else {
             autoScan = true;
         }
+        generatedDevelopmentLevel = Math.max(0, v.getInt("generatedDevelopmentLevel"));
+        lastDevelopmentAttempt = v.contains("lastDevelopmentAttempt") ? v.getLong("lastDevelopmentAttempt") : -24_000L;
+        redevelopmentStage = v.getInt("redevelopmentStage");
+        redevelopmentCenter = v.getLong("redevelopmentCenter");
+        redevelopmentStarted = v.getLong("redevelopmentStarted");
+        redevelopmentBuildProgress = v.getInt("redevelopmentBuildProgress");
+        lastRedevelopmentProposal = v.contains("lastRedevelopmentProposal") ? v.getLong("lastRedevelopmentProposal") : -168_000L;
 
         NbtList b = v.getList("buildings", NbtElement.COMPOUND_TYPE);
         for (int i = 0; i < b.size(); i++) {
@@ -216,6 +233,20 @@ public class Village implements Iterable<Building> {
         this.marriageThreshold = marriageThreshold;
     }
 
+    int getGeneratedDevelopmentLevel() { return generatedDevelopmentLevel; }
+
+    void setGeneratedDevelopmentLevel(int level) {
+        generatedDevelopmentLevel = Math.max(generatedDevelopmentLevel, level);
+        markDirty();
+    }
+
+    long getLastDevelopmentAttempt() { return lastDevelopmentAttempt; }
+
+    void setLastDevelopmentAttempt(long time) {
+        lastDevelopmentAttempt = time;
+        markDirty();
+    }
+
     public boolean isAutoScan() {
         return autoScan;
     }
@@ -244,8 +275,21 @@ public class Village implements Iterable<Building> {
         return Optional.ofNullable(buildings.get(id));
     }
 
-    public int getId() {
-        return id;
+    public int getId() { return id; }
+
+    public ServerWorld getWorld() { return world; }
+    public int getRedevelopmentStage() { return redevelopmentStage; }
+    public BlockPos getRedevelopmentCenter() { return BlockPos.fromLong(redevelopmentCenter); }
+    public long getRedevelopmentStarted() { return redevelopmentStarted; }
+    public int getRedevelopmentBuildProgress() { return redevelopmentBuildProgress; }
+    public long getLastRedevelopmentProposal() { return lastRedevelopmentProposal; }
+    public void setLastRedevelopmentProposal(long time) { lastRedevelopmentProposal = time; markDirty(); }
+    public void setRedevelopment(int stage, BlockPos center, long started, int progress) {
+        redevelopmentStage = stage;
+        redevelopmentCenter = center.asLong();
+        redevelopmentStarted = started;
+        redevelopmentBuildProgress = progress;
+        markDirty();
     }
 
     public boolean hasSpace() {
@@ -316,6 +360,9 @@ public class Village implements Iterable<Building> {
         if (time % 24000 == 0) {
             cleanReputation();
         }
+
+        // Settlement growth is performed by the server, never by the player.
+        VillageDevelopmentManager.tick(this, world, time);
 
         if (isVillageUpdateTime && lastMoveIn + MOVE_IN_COOLDOWN < time && WorldUtils.isChunkLoaded(world, getCenter())) {
             villageGuardsManager.spawnGuards(world);
@@ -446,6 +493,13 @@ public class Village implements Iterable<Building> {
         v.putFloat("marriageThresholdFloat", marriageThreshold);
         v.put("buildings", NbtHelper.fromList(buildings.values(), Building::save));
         v.putBoolean("autoScan", autoScan);
+        v.putInt("generatedDevelopmentLevel", generatedDevelopmentLevel);
+        v.putLong("lastDevelopmentAttempt", lastDevelopmentAttempt);
+        v.putInt("redevelopmentStage", redevelopmentStage);
+        v.putLong("redevelopmentCenter", redevelopmentCenter);
+        v.putLong("redevelopmentStarted", redevelopmentStarted);
+        v.putInt("redevelopmentBuildProgress", redevelopmentBuildProgress);
+        v.putLong("lastRedevelopmentProposal", lastRedevelopmentProposal);
         return v;
     }
 

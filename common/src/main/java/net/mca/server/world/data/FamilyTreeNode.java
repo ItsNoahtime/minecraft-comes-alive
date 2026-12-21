@@ -34,6 +34,8 @@ public final class FamilyTreeNode implements Serializable {
     private Gender gender;
 
     private String name;
+    // Birth surname retained when a character takes a spouse surname.
+    private String maidenName = "";
     private String profession = Registries.VILLAGER_PROFESSION.getId(VillagerProfession.NONE).toString();
 
     private final UUID id;
@@ -72,6 +74,7 @@ public final class FamilyTreeNode implements Serializable {
         );
         children.addAll(NbtHelper.toList(nbt.getList("children", NbtElement.COMPOUND_TYPE), c -> ((NbtCompound)c).getUuid("uuid")));
         profession = nbt.getString("profession");
+        maidenName = nbt.getString("maidenName");
         deceased = nbt.getBoolean("isDeceased");
         if (nbt.containsUuid("spouse")) {
             partner = nbt.getUuid("spouse");
@@ -105,6 +108,15 @@ public final class FamilyTreeNode implements Serializable {
 
     public String getName() {
         return name;
+    }
+
+    public String getMaidenName() {
+        return maidenName;
+    }
+
+    public void setMaidenName(String maidenName) {
+        this.maidenName = maidenName == null ? "" : maidenName;
+        markDirty();
     }
 
     public void setProfession(VillagerProfession profession) {
@@ -426,6 +438,7 @@ public final class FamilyTreeNode implements Serializable {
     public NbtCompound save() {
         NbtCompound nbt = new NbtCompound();
         nbt.putString("name", name);
+        nbt.putString("maidenName", maidenName);
         nbt.putBoolean("isPlayer", isPlayer);
         nbt.putBoolean("isDeceased", deceased);
         nbt.putInt("gender", gender.getId());

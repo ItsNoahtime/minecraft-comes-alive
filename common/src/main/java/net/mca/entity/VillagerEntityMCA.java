@@ -273,12 +273,34 @@ public class VillagerEntityMCA extends VillagerEntity implements VillagerLike<Vi
         FamilyTreeNode entry = getRelationships().getFamilyEntry();
         if (!FamilyTreeNode.isValid(entry.father()) && !FamilyTreeNode.isValid(entry.mother())) {
             FamilyTree tree = FamilyTree.get(world.toServerWorld());
-            FamilyTreeNode father = tree.getOrCreate(UUID.randomUUID(), Names.pickCitizenName(Gender.MALE), Gender.MALE);
-            FamilyTreeNode mother = tree.getOrCreate(UUID.randomUUID(), Names.pickCitizenName(Gender.FEMALE), Gender.FEMALE);
+            String familySurname = Names.pickCitizenSurname();
+            FamilyTreeNode father = tree.getOrCreate(UUID.randomUUID(),
+                    Names.withSurname(Names.pickCitizenName(Gender.MALE), familySurname), Gender.MALE);
+            FamilyTreeNode mother = tree.getOrCreate(UUID.randomUUID(),
+                    Names.withSurname(Names.pickCitizenName(Gender.FEMALE), familySurname), Gender.FEMALE);
+            mother.setMaidenName(Names.pickCitizenSurname());
             father.setDeceased(true);
             mother.setDeceased(true);
             entry.setFather(father);
             entry.setMother(mother);
+        }
+
+        // Give every villager a persistent family surname. Children inherit the
+        // father's family name; legacy family-tree entries are upgraded lazily.
+        FamilyTree tree = FamilyTree.get(world.toServerWorld());
+        FamilyTreeNode fatherNode = tree.getOrEmpty(entry.father()).orElse(null);
+        FamilyTreeNode motherNode = tree.getOrEmpty(entry.mother()).orElse(null);
+        if (fatherNode != null) {
+            String familySurname = Names.surnameOf(fatherNode.getName());
+            if (familySurname.isEmpty()) {
+                familySurname = Names.pickCitizenSurname();
+                fatherNode.setName(Names.withSurname(fatherNode.getName(), familySurname));
+            }
+            if (motherNode != null) {
+                if (motherNode.getMaidenName().isEmpty()) motherNode.setMaidenName(Names.pickCitizenSurname());
+                motherNode.setName(Names.withSurname(motherNode.getName(), familySurname));
+            }
+            setName(Names.withSurname(getName().getString(), familySurname));
         }
 
         return data;

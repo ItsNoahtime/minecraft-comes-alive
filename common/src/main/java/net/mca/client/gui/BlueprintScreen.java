@@ -300,40 +300,9 @@ public class BlueprintScreen extends ExtendedScreen {
 
                 break;
             case "politics":
-                // State boundaries are edited from the enchanted Country Map item now.
+                // Government decisions are simulated by elected villager officials. This page is
+                // informational; players do not need to operate budgets or legislate manually.
                 NetworkHandler.sendToServer(new GetGridDistrictsRequest());
-                if (client != null && client.player != null && village != null && village.getPolitics().stateId >= 0) {
-                    addDrawableChild(new ButtonWidget(width / 2 + 92, height / 2 - 66, 110, 18, Text.literal("Budget Report"), b ->
-                            client.player.networkHandler.sendChatCommand("mca-admin budgets")));
-                    addDrawableChild(new ButtonWidget(width / 2 + 92, height / 2 - 88, 110, 18, Text.literal("Budget Controls"), b -> setPage("budget")));
-                    TextFieldWidget billName = addDrawableChild(new TextFieldWidget(textRenderer, width / 2 + 92, height / 2 - 44, 110, 18, Text.literal("Bill name")));
-                    billName.setMaxLength(48);
-                    TextFieldWidget debateText = addDrawableChild(new TextFieldWidget(textRenderer, width / 2 + 92, height / 2 - 22, 110, 18, Text.literal("Debate argument")));
-                    debateText.setMaxLength(80);
-                    int stateId = village.getPolitics().stateId;
-                    addDrawableChild(new ButtonWidget(width / 2 + 92, height / 2, 52, 18, Text.literal("Propose"), b -> {
-                        String bill = billName.getText().trim();
-                        if (!bill.isBlank()) client.player.networkHandler.sendChatCommand("mca-admin law propose " + stateId + " " + bill);
-                    }));
-                    addDrawableChild(new ButtonWidget(width / 2 + 150, height / 2, 52, 18, Text.literal("Debate"), b -> {
-                        String bill = billName.getText().trim(), argument = debateText.getText().trim();
-                        if (!bill.isBlank() && !argument.isBlank()) client.player.networkHandler.sendChatCommand("mca-admin law debate " + stateId + " " + bill + "|" + argument);
-                    }));
-                    addDrawableChild(new ButtonWidget(width / 2 + 92, height / 2 + 22, 52, 18, Text.literal("Vote"), b -> {
-                        String bill = billName.getText().trim();
-                        if (!bill.isBlank()) client.player.networkHandler.sendChatCommand("mca-admin law vote " + stateId + " " + bill);
-                    }));
-                    addDrawableChild(new ButtonWidget(width / 2 + 150, height / 2 + 22, 52, 18, Text.literal("Veto"), b -> {
-                        String bill = billName.getText().trim();
-                        if (!bill.isBlank()) client.player.networkHandler.sendChatCommand("mca-admin law veto " + stateId + " " + bill);
-                    }));
-                    addDrawableChild(new ButtonWidget(width / 2 + 92, height / 2 + 44, 110, 18, Text.literal("Override Veto"), b -> {
-                        String bill = billName.getText().trim();
-                        if (!bill.isBlank()) client.player.networkHandler.sendChatCommand("mca-admin law override " + stateId + " " + bill);
-                    }));
-                    addDrawableChild(new ButtonWidget(width / 2 + 92, height / 2 + 66, 110, 18, Text.literal("List Legislation"), b ->
-                            client.player.networkHandler.sendChatCommand("mca-admin law list " + stateId)));
-                }
                 break;
             case "budget":
                 TextFieldWidget taxRateField = addDrawableChild(new TextFieldWidget(textRenderer, width / 2 - 40, height / 2 - 48, 80, 20, Text.literal("Tax rate")));
@@ -1242,6 +1211,12 @@ public class BlueprintScreen extends ExtendedScreen {
         }
 
         renderDistrictMapPanel(context);
+        int governmentX = width / 2 + 78;
+        int governmentY = height / 2 + 70;
+        context.drawTextWithShadow(textRenderer, Text.literal("GOVERNMENT ACTIVITY"), governmentX, governmentY, 0xffe4c879);
+        context.drawTextWithShadow(textRenderer, Text.literal("Elected villagers manage taxes, budgets,"), governmentX, governmentY + 12, 0xffdddddd);
+        context.drawTextWithShadow(textRenderer, Text.literal("public works, and legislation."), governmentX, governmentY + 23, 0xffdddddd);
+        context.drawTextWithShadow(textRenderer, Text.literal("No player action is required."), governmentX, governmentY + 36, 0xffaaaaaa);
         context.drawTextWithShadow(textRenderer, Text.translatable("gui.politics.state", politics.stateName), x, y, 0xffffffff);
         y += line;
         context.drawTextWithShadow(textRenderer, describeLean(politics.statePopulation), x, y, politics.statePopulation.getColor(0xff));

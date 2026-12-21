@@ -379,8 +379,17 @@ public class Building implements Serializable {
 
             size = interiorSize;
 
-            //determine type
-            return isTypeForced() || determineType() ? validationResult.SUCCESS : validationResult.INVALID_TYPE;
+            // A legacy/forced Pizzeria classification must never hide a real State Capitol.
+            // Re-check the structure before honoring that one forced type so old worlds can recover.
+            if (isTypeForced() && !"pizzeria".equals(type)) {
+                return validationResult.SUCCESS;
+            }
+            String previousType = type;
+            boolean detected = determineType();
+            if (detected && isTypeForced() && "pizzeria".equals(previousType) && "state_capitol".equals(type)) {
+                isTypeForced = false;
+            }
+            return detected ? validationResult.SUCCESS : validationResult.INVALID_TYPE;
         }
     }
 
@@ -394,22 +403,23 @@ public class Building implements Serializable {
     }
 
     public boolean determineType() {
-        int bestPriority = -1;
-        boolean assignedType = false;
+        // BuildingTypes is backed by a HashMap, so iteration order is not stable. Sort explicitly
+        // by priority so a Capitol (priority 10) always wins over a Pizzeria (priority 2) when
+        // both sets of required blocks are present in the same structure.
+        List<BuildingType> candidates = new ArrayList<>();
+        for (BuildingType bt : BuildingTypes.getInstance()) candidates.add(bt);
+        candidates.sort(Comparator.comparingInt(BuildingType::priority).reversed().thenComparing(BuildingType::name));
 
-        for (BuildingType bt : BuildingTypes.getInstance()) {
-            if (bt.priority() > bestPriority) {
-                //get an overview of the satisfied blocks
-                Map<Identifier, List<BlockPos>> available = bt.getGroups(blocks);
-                boolean valid = bt.getGroups().entrySet().stream().noneMatch(e -> !available.containsKey(e.getKey()) || available.get(e.getKey()).size() < e.getValue());
-                if (valid) {
-                    bestPriority = bt.priority();
-                    type = bt.name();
-                    assignedType = true;
-                }
+        for (BuildingType bt : candidates) {
+            Map<Identifier, List<BlockPos>> available = bt.getGroups(blocks);
+            boolean valid = bt.getGroups().entrySet().stream().noneMatch(e ->
+                    !available.containsKey(e.getKey()) || available.get(e.getKey()).size() < e.getValue());
+            if (valid) {
+                type = bt.name();
+                return true;
             }
         }
-        return assignedType;
+        return false;
     }
 
     public String getType() {

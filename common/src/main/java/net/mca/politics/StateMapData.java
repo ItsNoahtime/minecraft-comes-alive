@@ -66,6 +66,8 @@ public class StateMapData implements Serializable {
     public final int radius;
     public final ArrayList<StateInfo> states = new ArrayList<>();
     public final ArrayList<TownInfo> towns = new ArrayList<>();
+    /** Persistent election-night summaries shown directly on the country map. */
+    public final ArrayList<String> electionResults = new ArrayList<>();
     /** Chunk key to state id, only for chunks that belong to a drawn state. */
     public final HashMap<Long, Integer> owners = new HashMap<>();
     /** Counties are a second, independent layer. Their "villages" field counts the villages inside. */
