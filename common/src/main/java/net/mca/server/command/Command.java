@@ -18,7 +18,7 @@ import net.mca.server.world.data.Village;
 import net.mca.server.world.data.VillageManager;
 import net.mca.server.world.data.VillageDevelopmentManager;
 import net.minecraft.command.argument.EntityArgumentType;
-import net.minecraft.command.argument.IntegerArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;

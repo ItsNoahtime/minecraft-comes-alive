@@ -731,27 +731,44 @@ public class PoliticsManager extends PersistentState {
      */
     private void tickElectionDayTraffic(Map<Integer, Village> active, long day) {
         if (world.getTime() % 200L != 0L) return;
-        // Campaign placards are visible in villagers' off hands during the final three days before an election.
-        // They are intentionally not removed after election day, so the signs can remain in the world afterward.
+        // Campaign signs and paper ballots are temporary election props. Reconcile them on
+        // every election-traffic pass so they are removed as soon as polls close, and also
+        // clean up stale props after a reload or when the next election is still far away.
         for (PoliticalState state : states.values()) {
-            if (day < state.nextElectionDay - 3L || day > state.nextElectionDay) continue;
+            boolean campaignPeriod = day >= state.nextElectionDay - 3L && day <= state.nextElectionDay;
+            boolean pollsOpen = day == state.nextElectionDay
+                    && world.getTimeOfDay() % DAY < pollCloseTime(state);
             for (int villageId : state.villageIds) {
                 Village village = active.get(villageId);
                 if (village == null) continue;
                 Vec3i center = village.getCenter();
                 Box campaignArea = new Box(center.getX() - 256, world.getBottomY(), center.getZ() - 256,
                         center.getX() + 256, world.getTopY(), center.getZ() + 256);
-                List<VillagerEntityMCA> campaigners = world.getEntitiesByClass(VillagerEntityMCA.class, campaignArea,
+                List<VillagerEntityMCA> residents = world.getEntitiesByClass(VillagerEntityMCA.class, campaignArea,
                         entity -> !entity.isBaby() && entity.getResidency().getHomeVillage().orElse(null) == village);
-                for (VillagerEntityMCA villager : campaigners) {
-                    ItemStack held = villager.getOffHandStack();
-                    if (!held.isEmpty() && !held.isOf(ItemsMCA.DEMOCRATIC_CAMPAIGN_SIGN.get())
-                            && !held.isOf(ItemsMCA.REPUBLICAN_CAMPAIGN_SIGN.get())) continue;
-                    ItemStack sign = villager.getPolitics().getParty() == Party.DEMOCRAT
-                            ? new ItemStack(ItemsMCA.DEMOCRATIC_CAMPAIGN_SIGN.get())
-                            : villager.getPolitics().getParty() == Party.REPUBLICAN
-                            ? new ItemStack(ItemsMCA.REPUBLICAN_CAMPAIGN_SIGN.get()) : ItemStack.EMPTY;
-                    if (!sign.isEmpty()) villager.setStackInHand(Hand.OFF_HAND, sign);
+                for (VillagerEntityMCA villager : residents) {
+                    ItemStack offHand = villager.getOffHandStack();
+                    boolean hasCampaignSign = offHand.isOf(ItemsMCA.DEMOCRATIC_CAMPAIGN_SIGN.get())
+                            || offHand.isOf(ItemsMCA.REPUBLICAN_CAMPAIGN_SIGN.get());
+                    if (campaignPeriod && (day < state.nextElectionDay || pollsOpen)) {
+                        // Do not overwrite a resident's unrelated off-hand item.
+                        if (offHand.isEmpty() || hasCampaignSign) {
+                            ItemStack sign = villager.getPolitics().getParty() == Party.DEMOCRAT
+                                    ? new ItemStack(ItemsMCA.DEMOCRATIC_CAMPAIGN_SIGN.get())
+                                    : villager.getPolitics().getParty() == Party.REPUBLICAN
+                                    ? new ItemStack(ItemsMCA.REPUBLICAN_CAMPAIGN_SIGN.get()) : ItemStack.EMPTY;
+                            villager.setStackInHand(Hand.OFF_HAND, sign);
+                        }
+                    } else if (hasCampaignSign) {
+                        villager.setStackInHand(Hand.OFF_HAND, ItemStack.EMPTY);
+                    }
+
+                    // Ballots are carried only while the polls are open. If the poll has
+                    // closed, remove the election item and cancel the election-directed walk.
+                    if (!pollsOpen && villager.getMainHandStack().isOf(ItemsMCA.ELECTION_BALLOT.get())) {
+                        villager.setStackInHand(Hand.MAIN_HAND, ItemStack.EMPTY);
+                        villager.getNavigation().stop();
+                    }
                 }
             }
         }
