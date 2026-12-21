@@ -1,5 +1,8 @@
 package net.mca.server.world.data;
 
+import net.mca.server.world.settlement.SettlementGenerator;
+import net.mca.server.world.settlement.SettlementSpawner;
+
 import net.mca.Config;
 import net.mca.MCA;
 import net.mca.advancement.criterion.CriterionMCA;
@@ -169,6 +172,8 @@ public class VillageManager extends PersistentState implements Iterable<Village>
 
         reapers.tick(world);
         SpawnQueue.getInstance().tick();
+        SettlementSpawner.tick(world);
+        SettlementGenerator.tick(world);
     }
 
     private void startBountyHunterWave(ServerPlayerEntity player, Village sender) {

@@ -14,6 +14,7 @@ import net.mca.entity.ai.relationship.RelationshipState;
 import net.mca.item.BabyItem;
 import net.mca.politics.*;
 import net.mca.server.SpawnQueue;
+import net.mca.server.world.settlement.SettlementGenerator;
 import net.mca.server.world.data.*;
 import net.minecraft.command.argument.UuidArgumentType;
 import net.minecraft.entity.Entity;
@@ -112,16 +113,22 @@ public class AdminCommand {
         ServerPlayerEntity player = ctx.getSource().getPlayer();
         if (player == null) { fail("Run this command as a player while standing on suitable land.", ctx); return 0; }
         ServerWorld world = ctx.getSource().getWorld();
-        // Keep the generated test settlement ahead of the player, using the direction they face.
-        double radians = Math.toRadians(player.getYaw());
-        int x = player.getBlockPos().getX() - (int)Math.round(Math.sin(radians) * 18.0);
-        int z = player.getBlockPos().getZ() + (int)Math.round(Math.cos(radians) * 18.0);
-        BlockPos origin = new BlockPos(x, player.getBlockPos().getY(), z);
-        if (!VillageDevelopmentManager.spawnTestSettlement(world, origin, city)) {
-            fail("Could not generate the test " + (city ? "city" : "town") + ". The road/building footprint needs loaded, reasonably level natural land; water crossings are bridged only when both banks fit the road corridor. Try another open location.", ctx);
+        // Put the settlement just ahead of the player, using the direction they face.
+        int[] size = SettlementGenerator.footprint(city);
+        int x = player.getBlockX() - size[0] / 2;
+        int z = player.getBlockZ() - size[1] / 2;
+        switch (player.getHorizontalFacing()) {
+            case NORTH -> z = player.getBlockZ() - 8 - size[1];
+            case SOUTH -> z = player.getBlockZ() + 8;
+            case WEST -> x = player.getBlockX() - 8 - size[0];
+            default -> x = player.getBlockX() + 8;
+        }
+        int buildings = VillageDevelopmentManager.spawnTestSettlement(world, new BlockPos(x, player.getBlockY(), z), city);
+        if (buildings == 0) {
+            fail("Could not fit a " + (city ? "city" : "town") + " there. Too much of the area is water, cliffs or existing builds. Turn or move and try again.", ctx);
             return 0;
         }
-        success("Generated a test " + (city ? "city" : "town") + " ahead of you. Building scans have been queued; the settlement registry will update as they process.", ctx);
+        success("Building a " + (city ? "city" : "town") + " with " + buildings + " buildings ahead of you. It will appear over the next few seconds.", ctx);
         return 1;
     }
 

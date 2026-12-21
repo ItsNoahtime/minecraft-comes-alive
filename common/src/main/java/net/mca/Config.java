@@ -199,6 +199,8 @@ public final class Config extends CommonConfig {
     public boolean allowPlayerMarriage = true;
 
     //structure settings
+    public boolean naturalSettlements = true;
+    public int settlementSpacing = 480;
     public int minBuildingSize = 32;
     public int maxBuildingSize = 8192;
     public int maxBuildingRadius = 320;

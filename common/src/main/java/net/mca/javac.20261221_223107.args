@@ -1,0 +1,10 @@
+-encoding
+utf8
+-d
+/tmp/x
+-Xmaxerrs
+900
+server/world/data/VillageDevelopmentManager.java
+server/command/AdminCommand.java
+server/world/data/VillageManager.java
+Config.java
