@@ -16,6 +16,8 @@ public final class SettlementBlueprints {
         public final String type;
         public final int width, depth;
         public int height;
+        /** Front door position, or -1 for places without one. */
+        public int doorX = -1, doorZ = -1;
         /** Outdoor, "grouped" building types (graveyard, town center) are registered through marker blocks. */
         public boolean outdoor;
         public final Map<Cell, String> blocks = new LinkedHashMap<>();
@@ -40,51 +42,77 @@ public final class SettlementBlueprints {
 
     private enum Roof { GABLE, FLAT, GLASS }
 
+    /** Every building shares one modern-industrial palette: concrete, brick, deepslate and wide glazing. */
+    private static final Map<String, String> MODERN = Map.ofEntries(
+            Map.entry("white_terracotta", "white_concrete"), Map.entry("stripped_spruce_wood", "gray_concrete"),
+            Map.entry("stone_bricks", "light_gray_concrete"), Map.entry("cobblestone", "bricks"),
+            Map.entry("yellow_terracotta", "yellow_concrete"), Map.entry("oak_planks", "gray_concrete"),
+            Map.entry("brown_terracotta", "brown_concrete"), Map.entry("light_blue_terracotta", "light_blue_concrete"),
+            Map.entry("terracotta", "bricks"), Map.entry("stripped_dark_oak_wood", "bricks"),
+            Map.entry("lime_terracotta", "lime_concrete"), Map.entry("purple_terracotta", "purple_concrete"),
+            Map.entry("spruce_planks", "gray_concrete"), Map.entry("red_terracotta", "bricks"),
+            Map.entry("smooth_sandstone", "white_concrete"), Map.entry("cut_sandstone", "light_gray_concrete"));
+
     private static Design shell(String type, int w, int d, int h, String floor, String wall, String corner, Roof roof, String roofBlock) {
         Design b = new Design(type, w, d);
+        boolean glasshouse = roof == Roof.GLASS;
+        wall = MODERN.getOrDefault(wall, wall);
+        if (!glasshouse) floor = "polished_andesite";
         b.fill(0, 0, 0, w - 1, 0, d - 1, floor);
         b.fill(1, 1, 1, w - 2, h, d - 2, "air");
-        for (int y = 1; y <= h; y++) {
-            for (int x = 0; x < w; x++) { b.set(x, y, 0, wall); b.set(x, y, d - 1, wall); }
-            for (int z = 0; z < d; z++) { b.set(0, y, z, wall); b.set(w - 1, y, z, wall); }
-            b.set(0, y, 0, corner); b.set(w - 1, y, 0, corner); b.set(0, y, d - 1, corner); b.set(w - 1, y, d - 1, corner);
-        }
-        // Windows
-        int door = w / 2;
-        for (int x = 2; x < w - 2; x += 2) {
-            b.set(x, 2, 0, "glass_pane");
-            if (Math.abs(x - door) > 1) b.set(x, 2, d - 1, "glass_pane");
-        }
-        for (int z = 2; z < d - 2; z += 2) { b.set(0, 2, z, "glass_pane"); b.set(w - 1, 2, z, "glass_pane"); }
-        // Door and porch light
-        b.set(door, 1, d - 1, "oak_door[facing=north,half=lower]");
-        b.set(door, 2, d - 1, "oak_door[facing=north,half=upper]");
-        // Roof
-        if (roof == Roof.GABLE) {
-            String planks = roofBlock + "_planks";
-            b.fill(0, h + 1, 0, w - 1, h + 1, d - 1, planks);
-            for (int i = 0; i <= (d - 1) / 2; i++) {
-                int y = h + 1 + i, north = i, south = d - 1 - i;
-                for (int x = 0; x < w; x++) {
-                    if (north == south) b.set(x, y, north, roofBlock + "_slab");
-                    else {
-                        b.set(x, y, north, roofBlock + "_stairs[facing=south]");
-                        b.set(x, y, south, roofBlock + "_stairs[facing=north]");
-                    }
-                }
-                if (i > 0) for (int z = north + 1; z < south; z++) { b.set(0, y, z, wall); b.set(w - 1, y, z, wall); }
-            }
-        } else if (roof == Roof.FLAT) {
-            b.fill(0, h + 1, 0, w - 1, h + 1, d - 1, roofBlock);
-            for (int x = 0; x < w; x++) { b.set(x, h + 2, 0, wall); b.set(x, h + 2, d - 1, wall); }
-            for (int z = 0; z < d; z++) { b.set(0, h + 2, z, wall); b.set(w - 1, h + 2, z, wall); }
+        box(b, 0, 0, w - 1, d - 1, h, wall, "polished_deepslate", w / 2);
+        if (glasshouse) {
+            b.fill(0, h + 1, 0, w - 1, h + 1, d - 1, "glass");
         } else {
-            b.fill(0, h + 1, 0, w - 1, h + 1, d - 1, roofBlock);
+            flatRoof(b, 0, 0, w - 1, d - 1, h);
+            if (w >= 9) { // rooftop air handlers
+                b.fill(2, h + 2, 2, 3, h + 2, 3, "iron_block");
+                b.set(2, h + 3, 2, "iron_trapdoor[half=bottom]");
+            }
         }
-        // Hanging lanterns keep the interior lit
-        for (int x = 2; x < w - 2; x += 4) for (int z = 2; z < d - 2; z += 4) b.set(x, h, z, "lantern[hanging=true]");
-        b.residents.add(new Cell(door, 0, d - 3));
+        lights(b, 0, 0, w - 1, d - 1, h);
+        b.residents.add(new Cell(w / 2, 0, d - 3));
         return b;
+    }
+
+    /** Walls, ribbon windows and the front door of a rectangular room. */
+    private static void box(Design b, int x0, int z0, int x1, int z1, int h, String wall, String corner, int door) {
+        for (int y = 1; y <= h; y++) {
+            for (int x = x0; x <= x1; x++) { b.set(x, y, z0, wall); b.set(x, y, z1, wall); }
+            for (int z = z0; z <= z1; z++) { b.set(x0, y, z, wall); b.set(x1, y, z, wall); }
+            for (int x : new int[]{x0, x1}) for (int z : new int[]{z0, z1}) b.set(x, y, z, corner);
+        }
+        for (int y = 2; y <= (h >= 4 ? 3 : 2); y++) {
+            for (int x = x0 + 1; x < x1; x++) {
+                if ((x - x0) % 4 == 0) continue;
+                b.set(x, y, z0, "light_gray_stained_glass_pane");
+                if (Math.abs(x - door) > 1) b.set(x, y, z1, "light_gray_stained_glass_pane");
+            }
+            for (int z = z0 + 1; z < z1; z++) {
+                if ((z - z0) % 4 == 0) continue;
+                b.set(x0, y, z, "light_gray_stained_glass_pane");
+                b.set(x1, y, z, "light_gray_stained_glass_pane");
+            }
+        }
+        b.set(door, 1, z1, "oak_door[facing=north,half=lower]");
+        b.set(door, 2, z1, "oak_door[facing=north,half=upper]");
+        b.doorX = door;
+        b.doorZ = z1;
+    }
+
+    private static void flatRoof(Design b, int x0, int z0, int x1, int z1, int h) {
+        b.fill(x0, h + 1, z0, x1, h + 1, z1, "smooth_stone");
+        for (int x = x0; x <= x1; x++) { b.set(x, h + 2, z0, "polished_deepslate_slab"); b.set(x, h + 2, z1, "polished_deepslate_slab"); }
+        for (int z = z0; z <= z1; z++) { b.set(x0, h + 2, z, "polished_deepslate_slab"); b.set(x1, h + 2, z, "polished_deepslate_slab"); }
+    }
+
+    private static void lights(Design b, int x0, int z0, int x1, int z1, int h) {
+        for (int x = x0 + 2; x < x1 - 1; x += 4) for (int z = z0 + 2; z < z1 - 1; z += 4) b.set(x, h, z, "lantern[hanging=true]");
+    }
+
+    private static void smokestack(Design b, int x, int z, int from, int to) {
+        for (int y = from; y <= to; y++) b.set(x, y, z, y % 4 == 0 ? "light_gray_concrete" : "bricks");
+        b.set(x, to + 1, z, "campfire[lit=true,signal_fire=true]");
     }
 
     /** Places items along the back wall, one empty block apart, and remembers the first as the scan source. */
@@ -109,14 +137,21 @@ public final class SettlementBlueprints {
     }
 
     private static void awning(Design b, String color) {
-        for (int x = 1; x < b.width - 1; x++) b.set(x, 3, b.depth, color + (x % 2 == 0 ? "_wool" : "_terracotta"));
+        for (int x = 1; x < b.width - 1; x++) b.set(x, 3, b.depth, x % 2 == 0 ? color + "_concrete" : "smooth_stone_slab[type=top]");
     }
 
-    /** Brick chimney running up the outside of the back-right corner. */
+    /** Industrial brick smokestack running up the back-right corner. */
     private static void chimney(Design b) {
-        int x = b.width - 2, top = b.height;
+        int x = b.width - 2, top = b.height + 2;
         for (int y = 1; y <= top; y++) b.set(x, y, -1, "bricks");
         b.set(x, top + 1, -1, "brick_wall");
+    }
+
+    /** A small parked car, two blocks wide and three long. */
+    private static void car(Design b, int x, int z, String color) {
+        b.fill(x, 1, z, x + 1, 1, z + 2, color + "_concrete");
+        for (int dz : new int[]{0, 2}) { b.set(x, 1, z + dz, "black_concrete"); b.set(x + 1, 1, z + dz, "black_concrete"); }
+        b.fill(x, 2, z + 1, x + 1, 2, z + 1, "light_blue_stained_glass");
     }
 
     public static List<String> types() {
@@ -124,7 +159,8 @@ public final class SettlementBlueprints {
                 "fletcher", "toolsmith", "weaponsmith", "armorer", "armory", "mason", "cartographer", "leatherworker",
                 "weaving_mill", "fishermans_hut", "pizzeria", "brewery", "commercial_space", "music_store", "storage",
                 "library", "school", "infirmary", "courthouse", "museum", "observatory", "office_space", "prison",
-                "stable", "greenhouse", "graveyard", "state_capitol");
+                "stable", "greenhouse", "graveyard", "state_capitol",
+                "gas_station", "fast_food", "shopping_center", "warehouse", "factory", "apartment", "parking_lot");
     }
 
     public static Design create(String type) {
@@ -193,7 +229,7 @@ public final class SettlementBlueprints {
                 back(b, "stonecutter[facing=south]", "chiseled_stone_bricks", "polished_granite");
             }
             case "toolsmith" -> {
-                b = shell(type, 7, 7, 3, "stone", "oak_planks", "cobblestone", Roof.GABLE, "dark_oak");
+                b = shell(type, 7, 7, 3, "stone", "oak_planks", "polished_andesite", Roof.GABLE, "dark_oak");
                 back(b, "smithing_table", "chest[facing=south]"); chimney(b);
             }
             case "weaponsmith" -> {
@@ -207,7 +243,7 @@ public final class SettlementBlueprints {
             case "pizzeria" -> {
                 b = shell(type, 9, 8, 3, "polished_granite", "terracotta", "bricks", Roof.FLAT, "smooth_stone");
                 back(b, "smoker[facing=south]", "barrel[facing=up]", "crafting_table", "campfire[lit=false]");
-                stack(b, 1, 4, 4, 1, "oak_fence"); b.set(1, 2, 4, "oak_pressure_plate"); awning(b, "red");
+                awning(b, "red");
             }
             case "brewery" -> {
                 b = shell(type, 11, 9, 4, "stone_bricks", "stripped_dark_oak_wood", "stone_bricks", Roof.GABLE, "spruce");
@@ -327,6 +363,92 @@ public final class SettlementBlueprints {
                 for (int i = 0; i < 4; i++) b.fill(4 + i, 7 + i, 3 + i, 10 - i, 7 + i, 9 - i, "waxed_copper_block");
                 b.set(7, 11, 6, "gold_block"); b.set(7, 12, 6, "lightning_rod");
             }
+            case "gas_station" -> {
+                b = new Design(type, 17, 13);
+                b.fill(0, 0, 0, 16, 0, 12, "gray_concrete");
+                // Convenience store at the back
+                b.fill(1, 0, 0, 15, 0, 5, "polished_andesite");
+                b.fill(2, 1, 1, 14, 3, 4, "air");
+                box(b, 1, 0, 15, 5, 3, "white_concrete", "red_concrete", 8);
+                flatRoof(b, 1, 0, 15, 5, 3);
+                lights(b, 1, 0, 15, 5, 3);
+                b.set(3, 1, 1, "dispenser[facing=south]"); b.set(5, 1, 1, "redstone_lamp"); b.set(7, 1, 1, "barrel[facing=up]");
+                b.set(10, 1, 1, "chest[facing=south]"); b.set(12, 1, 1, "bookshelf");
+                b.sources.add(new Cell(3, 1, 1));
+                // Forecourt canopy and fuel pumps
+                for (int x : new int[]{2, 14}) b.fill(x, 1, 9, x, 4, 9, "iron_bars");
+                b.fill(1, 5, 7, 15, 5, 11, "white_concrete");
+                for (int x = 1; x <= 15; x++) { b.set(x, 5, 7, "red_concrete"); b.set(x, 5, 11, "red_concrete"); }
+                for (int x : new int[]{5, 11}) {
+                    b.set(x, 4, 9, "lantern[hanging=true]");
+                    b.set(x, 0, 9, "smooth_stone");
+                    b.set(x, 1, 9, "red_concrete"); b.set(x, 2, 9, "iron_block"); b.set(x, 3, 9, "smooth_stone_slab");
+                    b.set(x - 1, 1, 9, "lever[face=floor]");
+                }
+                b.residents.add(new Cell(8, 0, 3));
+            }
+            case "fast_food" -> {
+                b = shell(type, 13, 11, 4, "smooth_stone", "red_concrete", "polished_deepslate", Roof.FLAT, "smooth_stone");
+                back(b, "smoker[facing=south]", "hopper", "barrel[facing=up]", "smoker[facing=south]", "cauldron");
+                for (int x = 1; x <= 11; x++) if (x != 6) b.set(x, 1, 3, "smooth_quartz_slab[type=top]");
+                awning(b, "yellow");
+                b.fill(2, 7, 9, 2, 9, 9, "iron_bars");
+                b.fill(1, 10, 9, 3, 11, 9, "yellow_concrete");
+            }
+            case "shopping_center" -> {
+                b = shell(type, 21, 13, 5, "smooth_stone", "white_concrete", "polished_deepslate", Roof.FLAT, "smooth_stone");
+                back(b, "chest[facing=south]", "barrel[facing=up]", "chest[facing=south]", "emerald_block", "chest[facing=south]",
+                        "barrel[facing=up]", "chest[facing=south]");
+                for (int x : new int[]{3, 6, 14, 17}) {
+                    b.fill(x, 1, 5, x, 1, 9, "barrel[facing=up]");
+                    b.fill(x, 2, 5, x, 2, 9, "smooth_stone_slab");
+                }
+                for (int x = 1; x <= 19; x++) b.set(x, 5, 12, "blue_concrete");
+                awning(b, "blue");
+            }
+            case "warehouse" -> {
+                b = shell(type, 17, 13, 6, "smooth_stone", "bricks", "polished_deepslate", Roof.FLAT, "smooth_stone");
+                back(b, "barrel[facing=up]", "barrel[facing=up]", "barrel[facing=up]", "barrel[facing=up]");
+                for (int x : new int[]{1, 3, 13, 15}) b.fill(x, 1, 3, x, 3, 9, "barrel[facing=up]");
+                b.set(6, 6, 5, "chain[axis=y]"); b.set(10, 6, 5, "chain[axis=y]");
+            }
+            case "factory" -> {
+                b = shell(type, 17, 13, 5, "stone", "bricks", "polished_deepslate", Roof.FLAT, "smooth_stone");
+                back(b, "piston[facing=up]", "blast_furnace[facing=south]", "hopper", "piston[facing=up]", "anvil", "cauldron");
+                for (int x = 3; x <= 13; x++) { b.set(x, 1, 6, "smooth_stone_slab"); if (x % 3 == 0) b.set(x, 1, 7, "iron_bars"); }
+                for (int x = 1; x <= 13; x += 4) { // sawtooth skylights
+                    b.fill(x, 7, 1, x, 7, 11, "smooth_stone_slab");
+                    b.fill(x + 1, 7, 1, x + 1, 8, 11, "light_gray_concrete");
+                    b.fill(x + 2, 7, 1, x + 2, 8, 11, "glass");
+                }
+                smokestack(b, 15, -1, 1, 16);
+            }
+            case "apartment" -> {
+                b = shell(type, 11, 9, 4, "smooth_stone", "light_gray_concrete", "polished_deepslate", Roof.FLAT, "smooth_stone");
+                for (int x : new int[]{1, 3, 7, 9}) bed(b, x, 1, "light_gray");
+                b.sources.add(new Cell(1, 1, 1));
+                b.set(5, 1, 1, "iron_trapdoor[half=bottom]");
+                for (int f = 1; f <= 3; f++) {
+                    int y0 = f * 5;
+                    for (int y = y0 + 1; y <= y0 + 4; y++) for (int x = 0; x < 11; x++) for (int z = 0; z < 9; z++) {
+                        if (x != 0 && x != 10 && z != 0 && z != 8) continue;
+                        boolean window = y > y0 + 1 && y < y0 + 4 && x % 3 != 0 && z % 4 != 0;
+                        b.set(x, y, z, window ? "light_gray_stained_glass" : f % 2 == 0 ? "bricks" : "white_concrete");
+                    }
+                    b.fill(0, y0 + 5, 0, 10, y0 + 5, 8, "smooth_stone");
+                }
+                b.set(5, 1, 8, "oak_door[facing=north,half=lower]"); b.set(5, 2, 8, "oak_door[facing=north,half=upper]");
+                b.doorZ = 8;
+            }
+            case "parking_lot" -> {
+                b = new Design(type, 19, 13);
+                b.outdoor = true;
+                b.fill(0, 0, 0, 18, 0, 12, "gray_concrete");
+                for (int x = 0; x <= 18; x += 3) { b.fill(x, 0, 0, x, 0, 3, "white_concrete"); b.fill(x, 0, 9, x, 0, 12, "white_concrete"); }
+                for (int x = 1; x <= 17; x += 3) b.fill(x, 1, 0, x + 1, 1, 0, "smooth_stone_slab");
+                car(b, 1, 1, "red"); car(b, 7, 1, "blue"); car(b, 13, 1, "white"); car(b, 4, 9, "black"); car(b, 16, 9, "yellow");
+                for (int x : new int[]{0, 18}) { b.fill(x, 1, 6, x, 4, 6, "iron_bars"); b.set(x, 5, 6, "lantern"); }
+            }
             case "graveyard" -> {
                 b = new Design(type, 17, 13);
                 b.outdoor = true;
@@ -343,7 +465,7 @@ public final class SettlementBlueprints {
             case "town_center" -> {
                 b = new Design(type, 17, 13);
                 b.outdoor = true;
-                b.fill(0, 0, 0, 16, 0, 12, "stone_bricks");
+                b.fill(0, 0, 0, 16, 0, 12, "smooth_stone");
                 b.fill(6, 0, 4, 10, 0, 8, "polished_andesite");
                 b.set(8, 1, 6, "bell[attachment=floor,facing=south]");
                 b.sources.add(new Cell(8, 1, 6));
@@ -355,6 +477,215 @@ public final class SettlementBlueprints {
             }
             default -> throw new IllegalArgumentException("No blueprint for building type " + type);
         }
+        furnish(b);
+        decorate(b);
         return b;
+    }
+
+    /** Outside detail: shutters and planters on the front, a drainpipe and an air unit at the back. */
+    private static void decorate(Design b) {
+        if (b.outdoor || b.doorX < 0 || b.type.equals("greenhouse") || b.type.equals("gas_station")) return;
+        int front = b.doorZ + 1;
+        String[] pots = {"potted_red_tulip", "potted_azure_bluet", "potted_flowering_azalea_bush"};
+        for (int x = 1; x < b.width - 1; x++) {
+            if (Math.abs(x - b.doorX) <= 1) continue;
+            if (x % 4 == 0) extra(b, x, 2, front, "spruce_trapdoor[facing=south,open=true]");
+            else if (x % 4 == 2) extra(b, x, 1, front, pots[(x / 4) % pots.length]);
+        }
+        extra(b, b.doorX - 1, 1, front, "lantern");
+        for (int y = 1; y <= 4; y++) extra(b, 0, y, -1, "iron_bars");
+        extra(b, 2, 1, -1, "iron_block");
+        extra(b, 2, 2, -1, "iron_trapdoor[half=bottom]");
+    }
+
+    private static void extra(Design b, int x, int y, int z, String spec) {
+        if (!b.blocks.containsKey(new Cell(x, y, z))) b.set(x, y, z, spec);
+    }
+
+    // ---------------------------------------------------------------- interiors
+
+    /** Furniture only ever goes into empty interior space, so it cannot replace walls, doors or workstations. */
+    private static void put(Design b, int x, int y, int z, String spec) {
+        if ("minecraft:air".equals(b.blocks.get(new Cell(x, y, z)))) b.set(x, y, z, spec);
+    }
+
+    private static void row(Design b, int x0, int x1, int y, int z, String spec) {
+        for (int x = x0; x <= x1; x++) put(b, x, y, z, spec);
+    }
+
+    /** A table with a chair on each side. */
+    private static void dining(Design b, int x, int z) {
+        put(b, x, 1, z, "dark_oak_fence");
+        put(b, x, 2, z, "dark_oak_pressure_plate");
+        put(b, x - 1, 1, z, "spruce_stairs[facing=west]");
+        put(b, x + 1, 1, z, "spruce_stairs[facing=east]");
+    }
+
+    /** A desk with a screen and a chair facing it. */
+    private static void desk(Design b, int x, int z) {
+        put(b, x, 1, z, "smooth_quartz_slab[type=top]");
+        put(b, x, 2, z, "black_stained_glass_pane");
+        put(b, x, 1, z + 1, "dark_oak_stairs[facing=south]");
+    }
+
+    private static void sofa(Design b, int x0, int x1, int z, String color) {
+        row(b, x0, x1, 1, z, color + "_wool");
+    }
+
+    private static void plant(Design b, int x, int z) {
+        put(b, x, 1, z, "potted_fern");
+    }
+
+    /** Recolours the existing floor in a checker pattern. */
+    private static void checker(Design b, String first, String second) {
+        for (int x = 1; x < b.width - 1; x++) for (int z = 1; z < b.depth - 1; z++) b.set(x, 0, z, (x + z) % 2 == 0 ? first : second);
+    }
+
+    private static void runner(Design b, String color) {
+        for (int z = 3; z <= b.doorZ - 1; z++) put(b, b.doorX, 1, z, color + "_carpet");
+    }
+
+    /** Stocked shelf rows with walking space between them; the doorway column stays clear. */
+    private static void aisles(Design b, int z0, String... goods) {
+        for (int x = 2; x <= b.width - 3; x += 4) {
+            if (Math.abs(x - b.doorX) <= 1) continue;
+            for (int z = z0; z <= b.doorZ - 2; z++) {
+                put(b, x, 1, z, goods[(x + z) % goods.length]);
+                put(b, x, 2, z, (x + z) % 2 == 0 ? "flower_pot" : "candle[candles=3]");
+            }
+        }
+    }
+
+    /** A glass-fronted cooler standing against the right-hand wall. */
+    private static void coolers(Design b, int z0, int z1) {
+        for (int z = z0; z <= z1; z++) {
+            put(b, b.width - 2, 1, z, "iron_block");
+            put(b, b.width - 2, 2, z, "light_blue_stained_glass");
+        }
+    }
+
+    private static void furnish(Design b) {
+        if (b.outdoor || b.doorX < 0) return;
+        int right = b.width - 2, front = b.doorZ - 1;
+        switch (b.type) {
+            case "fast_food" -> {
+                checker(b, "white_concrete", "red_concrete");
+                // Kitchen line behind the service counter
+                put(b, 2, 2, 3, "lantern"); put(b, 4, 2, 3, "flower_pot"); put(b, 8, 2, 3, "cake"); put(b, 10, 2, 3, "lantern");
+                put(b, 11, 1, 1, "water_cauldron[level=3]"); put(b, 11, 1, 2, "iron_block"); put(b, 11, 2, 2, "iron_trapdoor[half=bottom]");
+                for (int x : new int[]{3, 9}) { dining(b, x, 5); dining(b, x, 7); dining(b, x, 9); }
+                plant(b, 5, 9); plant(b, 7, 9);
+            }
+            case "pizzeria" -> {
+                checker(b, "white_concrete", "green_concrete");
+                row(b, 1, 3, 1, 3, "smooth_quartz_slab[type=top]"); row(b, 5, 7, 1, 3, "smooth_quartz_slab[type=top]");
+                put(b, 2, 2, 3, "cake"); put(b, 6, 2, 3, "lantern");
+                dining(b, 2, 5); dining(b, 6, 5);
+                plant(b, 1, 6); plant(b, 7, 6); runner(b, "red");
+            }
+            case "bakery" -> {
+                row(b, 1, 3, 1, 3, "smooth_quartz_slab[type=top]"); row(b, 5, 7, 1, 3, "smooth_quartz_slab[type=top]");
+                put(b, 1, 2, 3, "cake"); put(b, 3, 2, 3, "potted_dandelion"); put(b, 6, 2, 3, "cake");
+                dining(b, 2, 5); dining(b, 6, 5); runner(b, "pink");
+            }
+            case "inn" -> {
+                dining(b, 3, 5); dining(b, 9, 5); dining(b, 3, 7); dining(b, 9, 7);
+                row(b, 5, 7, 1, 3, "spruce_slab[type=top]"); put(b, 5, 2, 3, "lantern"); put(b, 7, 2, 3, "flower_pot");
+                plant(b, 1, front); plant(b, right, front); runner(b, "red");
+            }
+            case "gas_station" -> {
+                checker(b, "white_concrete", "light_gray_concrete");
+                for (int x : new int[]{4, 5, 10, 11}) {
+                    put(b, x, 1, 3, "barrel[facing=south]");
+                    put(b, x, 2, 3, x % 2 == 0 ? "potted_red_mushroom" : "flower_pot");
+                }
+                put(b, 13, 1, 3, "smooth_quartz_slab[type=top]"); put(b, 14, 1, 3, "smooth_quartz_slab[type=top]");
+                put(b, 14, 2, 3, "lever[face=floor]"); put(b, 2, 1, 4, "water_cauldron[level=3]"); put(b, 14, 1, 1, "iron_block");
+                for (int x = 2; x <= 6; x += 2) { put(b, x, 1, 2, "melon"); put(b, x, 2, 2, "candle[candles=3]"); }
+                for (int x = 10; x <= 12; x++) { put(b, x, 1, 2, "iron_block"); put(b, x, 2, 2, "light_blue_stained_glass"); }
+            }
+            case "shopping_center" -> {
+                checker(b, "white_concrete", "smooth_stone");
+                for (int x : new int[]{3, 6, 14, 17}) for (int z = 5; z <= 9; z += 2) put(b, x, 3, z, z == 7 ? "potted_cactus" : "flower_pot");
+                for (int x : new int[]{4, 14}) {
+                    row(b, x, x + 2, 1, 11, "smooth_quartz_slab[type=top]");
+                    put(b, x + 1, 2, 11, "lever[face=floor]");
+                }
+                sofa(b, 9, 11, 3, "blue");
+                for (int z = 5; z <= 8; z++) {
+                    put(b, 8, 1, z, z % 2 == 0 ? "melon" : "pumpkin");
+                    put(b, 12, 1, z, z % 2 == 0 ? "cyan_wool" : "pink_wool");
+                    put(b, 1, 1, z, "bookshelf"); put(b, 1, 2, z, "flower_pot");
+                }
+                coolers(b, 4, 9);
+                plant(b, 1, front); plant(b, right, front); runner(b, "blue");
+            }
+            case "house" -> {
+                put(b, 2, 1, 1, "bookshelf"); put(b, 2, 2, 1, "lantern");
+                put(b, 4, 1, 1, "crafting_table"); put(b, 5, 1, 2, "furnace[facing=west]");
+                dining(b, 4, 4); sofa(b, 1, 1, 4, "red"); sofa(b, 1, 1, 5, "red"); runner(b, "red");
+            }
+            case "big_house", "apartment" -> {
+                dining(b, 3, 5); sofa(b, right - 2, right, 5, "cyan");
+                put(b, 1, 1, front, "crafting_table"); put(b, 2, 1, front, "furnace[facing=north]");
+                put(b, right, 1, front, "bookshelf"); put(b, right, 2, front, "potted_fern");
+                plant(b, 2, 1); runner(b, "light_blue");
+            }
+            case "office_space" -> {
+                desk(b, 2, 3); desk(b, 6, 3); desk(b, 2, 5); desk(b, 6, 5);
+                plant(b, 1, front); plant(b, right, front); runner(b, "gray");
+            }
+            case "town_hall", "courthouse", "state_capitol" -> {
+                row(b, b.doorX - 1, b.doorX + 1, 1, 3, "smooth_quartz_slab[type=top]");
+                put(b, b.doorX, 2, 3, "lantern");
+                plant(b, 1, front); plant(b, right, front); plant(b, 1, 2); plant(b, right, 2);
+                runner(b, "red");
+            }
+            case "library" -> {
+                dining(b, 4, 5); dining(b, 8, 5); dining(b, 4, 7); dining(b, 8, 7);
+                plant(b, 3, front); plant(b, 9, front); runner(b, "green");
+            }
+            case "school" -> {
+                row(b, 5, 7, 1, 3, "smooth_quartz_slab[type=top]"); put(b, 5, 2, 3, "potted_oak_sapling");
+                put(b, 1, 1, front, "bookshelf"); put(b, right, 1, front, "bookshelf"); runner(b, "yellow");
+            }
+            case "infirmary" -> {
+                put(b, 8, 1, 1, "iron_bars"); put(b, 8, 2, 1, "iron_bars");
+                put(b, 1, 1, 4, "smooth_quartz_slab[type=top]"); put(b, 2, 1, 4, "smooth_quartz_slab[type=top]");
+                sofa(b, 7, 9, front, "white"); plant(b, 1, front); runner(b, "red");
+            }
+            case "warehouse" -> {
+                for (int x : new int[]{5, 6, 10, 11}) for (int z : new int[]{5, 8}) {
+                    put(b, x, 1, z, "barrel[facing=up]");
+                    if (x % 5 == 0) put(b, x, 2, z, "barrel[facing=up]");
+                }
+                desk(b, 2, front - 2);
+            }
+            case "factory" -> {
+                for (int x = 3; x <= 13; x += 5) { put(b, x, 1, 3, "piston[facing=up]"); put(b, x, 2, 3, "iron_bars"); }
+                put(b, 1, 1, 9, "crafting_table"); put(b, 2, 1, 9, "smithing_table");
+                put(b, 14, 1, 9, "barrel[facing=up]"); put(b, 15, 1, 9, "barrel[facing=up]"); runner(b, "yellow");
+            }
+            case "commercial_space", "music_store" -> {
+                if (b.type.equals("music_store")) aisles(b, 4, "note_block", "purple_wool");
+                else { aisles(b, 4, "melon", "pumpkin", "hay_block"); coolers(b, 5, 5); }
+                row(b, 1, 2, 1, 3, "smooth_quartz_slab[type=top]"); put(b, 1, 2, 3, "lever[face=floor]");
+                put(b, right, 1, 3, "barrel[facing=up]"); put(b, right, 1, 4, "barrel[facing=up]"); put(b, right, 2, 4, "potted_fern");
+                plant(b, 1, front); runner(b, "lime");
+            }
+            case "butcher" -> {
+                row(b, 1, 2, 1, 3, "smooth_quartz_slab[type=top]"); row(b, 4, right, 1, 3, "smooth_quartz_slab[type=top]");
+                put(b, 1, 2, 3, "red_carpet"); put(b, right, 2, 3, "lever[face=floor]");
+                put(b, right, 1, 4, "iron_block"); put(b, right, 2, 4, "light_blue_stained_glass");
+                runner(b, "red");
+            }
+            case "greenhouse", "prison", "stable" -> { }
+            default -> { // homes of a trade: counter, stock and a place to sit
+                put(b, 1, 1, 3, "spruce_slab[type=top]"); put(b, 1, 2, 3, "lantern");
+                put(b, right, 1, 3, "stripped_oak_log"); // a crate (a barrel would reclassify the shop)
+                put(b, right, 1, front, "spruce_stairs[facing=east]");
+                plant(b, 1, front); runner(b, "gray");
+            }
+        }
     }
 }

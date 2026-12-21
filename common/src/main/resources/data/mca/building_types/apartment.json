@@ -1,0 +1,11 @@
+{
+  "color": "ff8899aa",
+  "visible": true,
+  "priority": 6,
+  "blocks": {
+    "#minecraft:beds": 4,
+    "minecraft:iron_trapdoor": 1
+  },
+  "iconU": 4,
+  "iconV": 1
+}

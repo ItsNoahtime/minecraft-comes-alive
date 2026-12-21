@@ -726,6 +726,30 @@ public class PoliticsManager extends PersistentState {
     }
 
     /**
+     * Takes away any election prop the villager should no longer hold: after voting, after polls close,
+     * outside the campaign, or when they belong to no state. Runs from the villager's own tick.
+     */
+    public void reconcileElectionProps(VillagerEntityMCA villager) {
+        long day = world.getTimeOfDay() / DAY;
+        PoliticalState state = villager.getResidency().getHomeVillage()
+                .flatMap(village -> states.values().stream().filter(s -> s.villageIds.contains(village.getId())).findFirst())
+                .orElse(null);
+        boolean enabled = Config.getInstance().enablePolitics && state != null;
+        boolean voted = voterTripDay.getOrDefault(villager.getUuid(), -1L) == day;
+        boolean pollsOpen = enabled && day == state.nextElectionDay && world.getTimeOfDay() % DAY < pollCloseTime(state);
+        boolean campaigning = enabled && day >= state.nextElectionDay - 3L && day < state.nextElectionDay;
+        boolean ballotAllowed = pollsOpen && !voted;
+        boolean signAllowed = campaigning || ballotAllowed;
+        for (Hand hand : Hand.values()) {
+            ItemStack held = villager.getStackInHand(hand);
+            boolean sign = held.isOf(ItemsMCA.DEMOCRATIC_CAMPAIGN_SIGN.get()) || held.isOf(ItemsMCA.REPUBLICAN_CAMPAIGN_SIGN.get());
+            if ((sign && !signAllowed) || (held.isOf(ItemsMCA.ELECTION_BALLOT.get()) && !ballotAllowed)) {
+                villager.setStackInHand(hand, ItemStack.EMPTY);
+            }
+        }
+    }
+
+    /**
      * Sends loaded adult residents to their village storage building to cast a paper ballot.
      * Villages without storage use the state's virtual capitol depot for a mail-in ballot.
      */
@@ -750,7 +774,8 @@ public class PoliticsManager extends PersistentState {
                     ItemStack offHand = villager.getOffHandStack();
                     boolean hasCampaignSign = offHand.isOf(ItemsMCA.DEMOCRATIC_CAMPAIGN_SIGN.get())
                             || offHand.isOf(ItemsMCA.REPUBLICAN_CAMPAIGN_SIGN.get());
-                    if (campaignPeriod && (day < state.nextElectionDay || pollsOpen)) {
+                    if (campaignPeriod && (day < state.nextElectionDay || pollsOpen)
+                            && voterTripDay.getOrDefault(villager.getUuid(), -1L) != day) {
                         // Do not overwrite a resident's unrelated off-hand item.
                         if (offHand.isEmpty() || hasCampaignSign) {
                             ItemStack sign = villager.getPolitics().getParty() == Party.DEMOCRAT
@@ -794,17 +819,20 @@ public class PoliticsManager extends PersistentState {
                         entity -> !entity.isBaby() && entity.getResidency().getHomeVillage().orElse(null) == village);
                 for (VillagerEntityMCA villager : residents) {
                     if (voterTripDay.getOrDefault(villager.getUuid(), -1L) == day) continue;
-                    villager.setStackInHand(Hand.MAIN_HAND, new ItemStack(ItemsMCA.ELECTION_BALLOT.get()));
+                    if (villager.getMainHandStack().isEmpty()) {
+                        villager.setStackInHand(Hand.MAIN_HAND, new ItemStack(ItemsMCA.ELECTION_BALLOT.get()));
+                    }
                     BlockPos destination;
                     if (!pollingPlaces.isEmpty()) {
                         destination = pollingPlaces.stream().min(Comparator.comparingDouble(pos -> pos.getSquaredDistance(villager.getBlockPos()))).orElseThrow();
                     } else {
                         destination = mailDepot;
                     }
-                    if (villager.squaredDistanceTo(destination.getX() + 0.5, destination.getY(), destination.getZ() + 0.5) <= 4.0) {
+                    if (villager.squaredDistanceTo(destination.getX() + 0.5, destination.getY(), destination.getZ() + 0.5) <= 16.0) {
                         // The ballot is delivered only when the resident reaches the polling building or mail-in depot.
                         voterTripDay.put(villager.getUuid(), day);
                         villager.getNavigation().stop();
+                        reconcileElectionProps(villager);
                     } else {
                         villager.getNavigation().startMovingTo(destination.getX() + 0.5, destination.getY(), destination.getZ() + 0.5, 0.85);
                     }

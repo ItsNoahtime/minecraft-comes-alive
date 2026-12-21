@@ -60,7 +60,36 @@ public class AdminCommand {
                 .then(register("listVillages", AdminCommand::listVillages))
                 .then(CommandManager.literal("spawn")
                         .then(CommandManager.literal("town").executes(ctx -> spawnTestSettlement(ctx, false)))
-                        .then(CommandManager.literal("city").executes(ctx -> spawnTestSettlement(ctx, true))))
+                        .then(CommandManager.literal("city").executes(ctx -> spawnTestSettlement(ctx, true)))
+                        .then(CommandManager.literal("suburb").executes(ctx -> spawnTestSettlement(ctx, false, true)))
+                        .then(CommandManager.literal("rundown").executes(ctx -> {
+                            ServerPlayerEntity p = ctx.getSource().getPlayer();
+                            if (p == null) return 0;
+                            int n = net.mca.server.world.settlement.SettlementGenerator.generateRundown(ctx.getSource().getWorld(), p.getBlockPos().add(8, 0, -52));
+                            if (n == 0) fail("No room east of you for a rundown area.", ctx);
+                            else success("Building " + n + " rundown buildings to the east.", ctx);
+                            return n;
+                        })))
+                .then(register("inspect", AdminCommand::inspectBuildings))
+                .then(register("demolition").executes(ctx -> demolish(ctx, false))
+                        .then(CommandManager.argument("x", IntegerArgumentType.integer())
+                        .then(CommandManager.argument("z", IntegerArgumentType.integer()).executes(ctx -> demolish(ctx, true)))))
+                .then(register("demoliton").executes(ctx -> demolish(ctx, false))
+                        .then(CommandManager.argument("x", IntegerArgumentType.integer())
+                        .then(CommandManager.argument("z", IntegerArgumentType.integer()).executes(ctx -> demolish(ctx, true)))))
+                .then(register("repaint").executes(ctx -> repaint(ctx, false))
+                        .then(CommandManager.argument("x", IntegerArgumentType.integer())
+                        .then(CommandManager.argument("z", IntegerArgumentType.integer()).executes(ctx -> repaint(ctx, true)))))
+                .then(register("renovate").executes(ctx -> renovate(ctx, false))
+                        .then(CommandManager.argument("x", IntegerArgumentType.integer())
+                        .then(CommandManager.argument("z", IntegerArgumentType.integer()).executes(ctx -> renovate(ctx, true)))))
+                .then(register("movein").then(CommandManager.argument("x", IntegerArgumentType.integer())
+                        .then(CommandManager.argument("z", IntegerArgumentType.integer()).executes(AdminCommand::moveIn))))
+                .then(register("construct").then(CommandManager.argument("type", StringArgumentType.word())
+                        .suggests((c, b) -> net.minecraft.command.CommandSource.suggestMatching(
+                                net.mca.server.world.settlement.SettlementBlueprints.types(), b))
+                        .executes(AdminCommand::construct)))
+                .then(register("development", AdminCommand::proposeDevelopment))
                 .then(register("assumeNameDead").then(CommandManager.argument("name", StringArgumentType.string()).executes(AdminCommand::assumeNameDead)))
                 .then(register("assumeUuidDead").then(CommandManager.argument("uuid", UuidArgumentType.uuid()).executes(AdminCommand::assumeUuidDead)))
                 .then(register("removeVillageWithId").then(CommandManager.argument("id", IntegerArgumentType.integer()).executes(AdminCommand::removeVillageWithId)))
@@ -110,6 +139,10 @@ public class AdminCommand {
     }
 
     private static int spawnTestSettlement(CommandContext<ServerCommandSource> ctx, boolean city) {
+        return spawnTestSettlement(ctx, city, false);
+    }
+
+    private static int spawnTestSettlement(CommandContext<ServerCommandSource> ctx, boolean city, boolean suburb) {
         ServerPlayerEntity player = ctx.getSource().getPlayer();
         if (player == null) { fail("Run this command as a player while standing on suitable land.", ctx); return 0; }
         ServerWorld world = ctx.getSource().getWorld();
@@ -123,12 +156,95 @@ public class AdminCommand {
             case WEST -> x = player.getBlockX() - 8 - size[0];
             default -> x = player.getBlockX() + 8;
         }
-        int buildings = VillageDevelopmentManager.spawnTestSettlement(world, new BlockPos(x, player.getBlockY(), z), city);
+        BlockPos corner = new BlockPos(x, player.getBlockY(), z);
+        int buildings = suburb ? SettlementGenerator.generateSuburb(world, corner)
+                : VillageDevelopmentManager.spawnTestSettlement(world, corner, city);
         if (buildings == 0) {
-            fail("Could not fit a " + (city ? "city" : "town") + " there. Too much of the area is water, cliffs or existing builds. Turn or move and try again.", ctx);
+            fail("Could not fit a " + (suburb ? "suburb" : city ? "city" : "town") + " there. Too much of the area is water, cliffs or existing builds. Turn or move and try again.", ctx);
             return 0;
         }
-        success("Building a " + (city ? "city" : "town") + " with " + buildings + " buildings ahead of you. It will appear over the next few seconds.", ctx);
+        success("Building a " + (suburb ? "suburb" : city ? "city" : "town") + " with " + buildings + " buildings ahead of you. It will appear over the next few seconds.", ctx);
+        return 1;
+    }
+
+    private static int inspectBuildings(CommandContext<ServerCommandSource> ctx) {
+        ServerPlayerEntity player = ctx.getSource().getPlayer();
+        if (player == null) return 0;
+        int found = net.mca.server.world.settlement.CrewManager.get(ctx.getSource().getWorld()).inspect(ctx.getSource().getWorld(), player);
+        return found;
+    }
+
+    private static BlockPos column(CommandContext<ServerCommandSource> ctx, boolean given) {
+        BlockPos at = BlockPos.ofFloored(ctx.getSource().getPosition());
+        return given ? new BlockPos(IntegerArgumentType.getInteger(ctx, "x"), at.getY(), IntegerArgumentType.getInteger(ctx, "z")) : at;
+    }
+
+    private static int demolish(CommandContext<ServerCommandSource> ctx, boolean given) {
+        ServerWorld world = ctx.getSource().getWorld();
+        var target = net.mca.server.world.settlement.CrewManager.find(world, column(ctx, given), true);
+        if (target == null) {
+            fail("No empty or abandoned building there. Use /mca-admin inspect to see the list.", ctx);
+            return 0;
+        }
+        net.mca.server.world.settlement.CrewManager.get(world).demolish(world, target);
+        success("Demolishing the " + target.type().replace('_', ' ') + " down to its floor. Villagers within 64 blocks will do the work.", ctx);
+        return 1;
+    }
+
+    private static int repaint(CommandContext<ServerCommandSource> ctx, boolean given) {
+        ServerPlayerEntity player = ctx.getSource().getPlayer();
+        if (player == null) return 0;
+        ServerWorld world = ctx.getSource().getWorld();
+        var target = net.mca.server.world.settlement.CrewManager.find(world, column(ctx, given), false);
+        if (target == null) {
+            fail("Stand in or near a building first.", ctx);
+            return 0;
+        }
+        net.mca.server.world.settlement.BlockPicker.open(player, block -> {
+            net.mca.server.world.settlement.CrewManager.get(world).repaint(world, target, block);
+            player.sendMessage(Text.literal("Repainting started. Villagers within 64 blocks will do the work."), false);
+        });
+        return 1;
+    }
+
+    private static int renovate(CommandContext<ServerCommandSource> ctx, boolean given) {
+        BlockPos at = BlockPos.ofFloored(ctx.getSource().getPosition());
+        if (given) at = new BlockPos(IntegerArgumentType.getInteger(ctx, "x"), at.getY(), IntegerArgumentType.getInteger(ctx, "z"));
+        boolean ok = net.mca.server.world.settlement.CrewManager.get(ctx.getSource().getWorld()).renovate(ctx.getSource().getWorld(), at);
+        if (ok) success("Renovation started. Villagers within 64 blocks will do the work.", ctx);
+        else fail("No abandoned building within 64 blocks.", ctx);
+        return ok ? 1 : 0;
+    }
+
+    private static int moveIn(CommandContext<ServerCommandSource> ctx) {
+        boolean ok = net.mca.server.world.settlement.CrewManager.moveIn(ctx.getSource().getWorld(),
+                IntegerArgumentType.getInteger(ctx, "x"), IntegerArgumentType.getInteger(ctx, "z"));
+        if (ok) success("A new family moved in.", ctx);
+        else fail("No empty home there.", ctx);
+        return ok ? 1 : 0;
+    }
+
+    private static int construct(CommandContext<ServerCommandSource> ctx) {
+        BlockPos at = BlockPos.ofFloored(ctx.getSource().getPosition());
+        boolean ok = net.mca.server.world.settlement.CrewManager.get(ctx.getSource().getWorld())
+                .construct(ctx.getSource().getWorld(), StringArgumentType.getString(ctx, "type"), at.add(3, -1, 3));
+        if (ok) success("Construction site marked out. Villagers within 64 blocks will build it.", ctx);
+        else fail("Unknown building type, or the ground to the south-east is not clear and level enough.", ctx);
+        return ok ? 1 : 0;
+    }
+
+    private static int proposeDevelopment(CommandContext<ServerCommandSource> ctx) {
+        ServerPlayerEntity player = ctx.getSource().getPlayer();
+        if (player == null) return 0;
+        ServerWorld world = ctx.getSource().getWorld();
+        Village village = VillageManager.get(world).findNearestVillage(player.getBlockPos(), 160).orElse(null);
+        if (village == null || !net.mca.server.world.data.VillageDevelopmentManager.proposeAt(village, world, player.getBlockPos().down())) {
+            fail("Stand on flat natural ground near a village with no project already running.", ctx);
+            return 0;
+        }
+        success("Project proposed here for " + village.getName() + ".", ctx);
+        player.sendMessage(Text.literal("[APPROVE PROJECT]").setStyle(net.minecraft.text.Style.EMPTY.withColor(Formatting.GREEN)
+                .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/mca development approve " + village.getId()))), false);
         return 1;
     }
 

@@ -808,6 +808,10 @@ public class VillagerEntityMCA extends VillagerEntity implements VillagerLike<Vi
     public void tick() {
         super.tick();
 
+        if (age % 40 == 0 && getWorld() instanceof net.minecraft.server.world.ServerWorld serverWorld) {
+            net.mca.politics.PoliticsManager.get(serverWorld).reconcileElectionProps(this);
+        }
+
         // update visual age
         int age = getTrackedValue(GROWTH_AMOUNT);
         if (age / RECALCULATE_DIMENSIONS_EVERY_N_TICKS != prevGrowthAmount / RECALCULATE_DIMENSIONS_EVERY_N_TICKS) {

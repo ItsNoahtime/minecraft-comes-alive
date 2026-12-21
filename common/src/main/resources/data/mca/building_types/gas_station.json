@@ -1,0 +1,12 @@
+{
+  "color": "ff8899aa",
+  "visible": true,
+  "priority": 6,
+  "blocks": {
+    "minecraft:dispenser": 1,
+    "minecraft:redstone_lamp": 1,
+    "minecraft:barrel": 1
+  },
+  "iconU": 9,
+  "iconV": 3
+}

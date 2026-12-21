@@ -174,6 +174,7 @@ public class VillageManager extends PersistentState implements Iterable<Village>
         SpawnQueue.getInstance().tick();
         SettlementSpawner.tick(world);
         SettlementGenerator.tick(world);
+        net.mca.server.world.settlement.CrewManager.get(world).tick(world);
     }
 
     private void startBountyHunterWave(ServerPlayerEntity player, Village sender) {

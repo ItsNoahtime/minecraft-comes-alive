@@ -1,0 +1,12 @@
+{
+  "color": "ff8899aa",
+  "visible": true,
+  "priority": 6,
+  "blocks": {
+    "minecraft:piston": 2,
+    "minecraft:hopper": 1,
+    "minecraft:blast_furnace": 1
+  },
+  "iconU": 0,
+  "iconV": 1
+}

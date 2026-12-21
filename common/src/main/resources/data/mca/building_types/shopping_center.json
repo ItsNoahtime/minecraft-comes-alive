@@ -1,0 +1,12 @@
+{
+  "color": "ff8899aa",
+  "visible": true,
+  "priority": 6,
+  "blocks": {
+    "minecraft:emerald_block": 1,
+    "minecraft:chest": 4,
+    "minecraft:barrel": 2
+  },
+  "iconU": 2,
+  "iconV": 1
+}

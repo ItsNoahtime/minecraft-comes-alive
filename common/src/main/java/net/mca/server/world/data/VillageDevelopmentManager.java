@@ -1,5 +1,6 @@
 package net.mca.server.world.data;
 
+import net.mca.server.world.settlement.CrewManager;
 import net.mca.server.world.settlement.SettlementGenerator;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
@@ -64,6 +65,13 @@ public final class VillageDevelopmentManager {
         }
     }
 
+    /** Operator request: open a redevelopment proposal for the ground at this position. */
+    public static boolean proposeAt(Village village, ServerWorld world, BlockPos ground) {
+        if (village.getRedevelopmentStage() != 0 || !isVacantParcel(world, ground, 9)) return false;
+        village.setRedevelopment(1, ground, world.getTime(), 0);
+        return true;
+    }
+
     public static boolean decide(Village village, ServerPlayerEntity player, boolean approve, boolean rezoning) {
         int expected = rezoning ? 3 : 1;
         if (village.getRedevelopmentStage() != expected) return false;
@@ -100,17 +108,13 @@ public final class VillageDevelopmentManager {
                 notifyNearby(world, center, Text.literal("Rezoned land has been cleared. Construction crews are beginning the new building."), null, null, null);
             }
         } else if (stage == 5 && elapsed >= 1_200L) {
-            int progress = village.getRedevelopmentBuildProgress() + 1;
-            buildNextStage(world, center, progress);
-            if (progress >= 5) {
-                removeFence(world, center, 13);
-                village.setRedevelopment(0, BlockPos.ORIGIN, 0L, 0);
-                notifyNearby(world, center, Text.literal("The new development is complete in " + village.getName() + "."), null, null, null);
-            } else {
-                village.setRedevelopment(5, center, time, progress);
-                notifyNearby(world, center, Text.literal("Construction progress: " + (progress * 20) + "% complete."), null, null, null);
-            }
+            removeFence(world, center, 13);
+            boolean started = CrewManager.get(world).construct(world, "commercial_space", center.add(-4, 0, -4));
+            village.setRedevelopment(0, BlockPos.ORIGIN, 0L, 0);
+            notifyNearby(world, center, Text.literal(started ? "A villager crew is now building in " + village.getName() + "."
+                    : "The site is no longer suitable for building."), null, null, null);
         }
+        if (stage == 2 || stage == 4) CrewManager.sendWorkers(world, center, stage == 2 ? 5 : 13);
     }
 
 
@@ -161,25 +165,6 @@ public final class VillageDevelopmentManager {
                 world.setBlockState(ground, Blocks.DIRT.getDefaultState(), 3);
                 for (int h = 1; h <= 5; h++) if (world.getBlockState(ground.up(h)).isReplaceable()) world.setBlockState(ground.up(h), Blocks.AIR.getDefaultState(), 3);
             }
-        }
-    }
-
-    private static void buildNextStage(ServerWorld world, BlockPos center, int progress) {
-        int y = center.getY();
-        if (progress == 1) {
-            for (int x = -4; x <= 4; x++) for (int z = -4; z <= 4; z++) world.setBlockState(new BlockPos(center.getX()+x,y+1,center.getZ()+z), Blocks.STONE_BRICKS.getDefaultState(), 3);
-        } else if (progress == 2 || progress == 3) {
-            int height = progress == 2 ? 3 : 6;
-            for (int yy = 1; yy <= height; yy++) for (int x = -4; x <= 4; x++) for (int z = -4; z <= 4; z++) {
-                boolean wall = x == -4 || x == 4 || z == -4 || z == 4;
-                if (wall && yy <= height) world.setBlockState(new BlockPos(center.getX()+x,y+yy,center.getZ()+z), (yy % 2 == 0 ? Blocks.BRICKS : Blocks.TERRACOTTA).getDefaultState(), 3);
-            }
-        } else if (progress == 4) {
-            for (int x = -4; x <= 4; x++) for (int z = -4; z <= 4; z++) world.setBlockState(new BlockPos(center.getX()+x,y+7,center.getZ()+z), Blocks.STONE_BRICK_SLAB.getDefaultState(), 3);
-            world.setBlockState(new BlockPos(center.getX(),y+1,center.getZ()), Blocks.CRAFTING_TABLE.getDefaultState(), 3);
-        } else if (progress == 5) {
-            // Finish as a proper, registrable commercial building in place of the construction shell.
-            SettlementGenerator.placeSingle(world, "commercial_space", new BlockPos(center.getX() - 4, y, center.getZ() - 4));
         }
     }
 

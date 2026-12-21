@@ -20,8 +20,9 @@ import java.util.Set;
  * the world seed decides which regions hold a settlement, and each region is only ever tried once.
  */
 public final class SettlementSpawner extends PersistentState {
-    private static final double TOWN_CHANCE = 0.35;
-    private static final double CITY_CHANCE = 0.12;
+    private static final double TOWN_CHANCE = 0.30;
+    private static final double CITY_CHANCE = 0.15;
+    private static final double SUBURB_CHANCE = 0.35;
     private static final int MIN_DISTANCE = 90;
     private static final int MAX_DISTANCE = 230;
 
@@ -74,8 +75,9 @@ public final class SettlementSpawner extends PersistentState {
 
         handled.add(region);
         markDirty();
-        if (roll >= TOWN_CHANCE + CITY_CHANCE) return false;
-        boolean city = roll >= TOWN_CHANCE;
+        if (roll >= TOWN_CHANCE + CITY_CHANCE + SUBURB_CHANCE) return false;
+        boolean suburb = roll >= TOWN_CHANCE + CITY_CHANCE;
+        boolean city = !suburb && roll >= TOWN_CHANCE;
 
         // Leave lived-in land and existing villages alone.
         if (world.getChunk(x >> 4, z >> 4).getInhabitedTime() > 12_000L) return false;
@@ -83,8 +85,9 @@ public final class SettlementSpawner extends PersistentState {
         if (Math.hypot(world.getSpawnPos().getX() - x, world.getSpawnPos().getZ() - z) < 96) return false;
 
         int[] size = SettlementGenerator.footprint(city);
-        int built = SettlementGenerator.generate(world, new BlockPos(x - size[0] / 2, 0, z - size[1] / 2), city);
-        if (built > 0) MCA.LOGGER.info("A new {} with {} buildings appeared near {}, {}", city ? "city" : "town", built, x, z);
+        BlockPos corner = new BlockPos(x - size[0] / 2, 0, z - size[1] / 2);
+        int built = suburb ? SettlementGenerator.generateSuburb(world, corner) : SettlementGenerator.generate(world, corner, city);
+        if (built > 0) MCA.LOGGER.info("A new {} with {} buildings appeared near {}, {}", suburb ? "suburb" : city ? "city" : "town", built, x, z);
         return built > 0;
     }
 }
