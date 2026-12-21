@@ -3,6 +3,7 @@ package net.mca.server.command;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
@@ -32,6 +33,7 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Formatting;
 import net.minecraft.util.Util;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.BlockRotation;
 
 import java.util.*;
 import java.util.stream.Stream;
@@ -61,8 +63,25 @@ public class AdminCommand {
                 .then(register("convertVanillaVillagers").then(CommandManager.argument("radius", IntegerArgumentType.integer()).executes(AdminCommand::convertVanillaVillagers)))
                 .then(register("removeVillage").then(CommandManager.argument("name", StringArgumentType.string()).executes(AdminCommand::removeVillage)))
                 .then(register("buildingProcessingRate").then(CommandManager.argument("cooldown", IntegerArgumentType.integer()).executes(AdminCommand::buildingProcessingRate)))
+                .then(CommandManager.literal("building")
+                        .then(CommandManager.literal("save").then(CommandManager.argument("name", StringArgumentType.word())
+                                .then(CommandManager.argument("radius", IntegerArgumentType.integer(1, 16)).executes(AdminCommand::saveCustomBuilding))))
+                        .then(CommandManager.literal("list").executes(AdminCommand::listCustomBuildings))
+                        .then(CommandManager.literal("preview").then(CommandManager.argument("name", StringArgumentType.word()).executes(AdminCommand::previewCustomBuilding)))
+                        .then(CommandManager.literal("place").then(CommandManager.argument("name", StringArgumentType.word())
+                                .then(CommandManager.argument("rotation", StringArgumentType.word()).executes(AdminCommand::placeCustomBuilding))))
+                        .then(CommandManager.literal("delete").then(CommandManager.argument("name", StringArgumentType.word()).executes(AdminCommand::deleteCustomBuilding))))
                 .then(register("election", AdminCommand::runPoliticsElection))
                 .then(register("electionResults", AdminCommand::showElectionResults))
+                .then(register("budgets", AdminCommand::showPoliticsBudgets))
+                .then(CommandManager.literal("tax").then(CommandManager.argument("scope", StringArgumentType.word())
+                        .then(CommandManager.argument("id", IntegerArgumentType.integer(1))
+                        .then(CommandManager.argument("rate", DoubleArgumentType.doubleArg(0.0, 0.25)).executes(AdminCommand::setGovernmentTaxRate)))))
+                .then(CommandManager.literal("budget").then(CommandManager.literal("spend")
+                        .then(CommandManager.argument("scope", StringArgumentType.word())
+                        .then(CommandManager.argument("id", IntegerArgumentType.integer(1))
+                        .then(CommandManager.argument("category", StringArgumentType.word())
+                        .then(CommandManager.argument("amount", IntegerArgumentType.integer(1)).executes(AdminCommand::spendGovernmentBudget)))))))
                 .then(register("redistrict", AdminCommand::redistrictPolitics))
                 .then(register("officialsToTown", AdminCommand::bringOfficialsToTown))
                 .then(register("rally", AdminCommand::holdPoliticalRally))
@@ -78,11 +97,25 @@ public class AdminCommand {
                         .then(CommandManager.argument("name", StringArgumentType.greedyString()).executes(AdminCommand::manageLaw)))))
                 .requires((serverCommandSource) -> serverCommandSource.hasPermissionLevel(2))
         );
+        // Player-facing paper-ballot command; unlike /mca-admin it is available to ordinary players.
+        dispatcher.register(CommandManager.literal("mca")
+                .then(CommandManager.literal("ballot")
+                        .then(CommandManager.literal("democrat").executes(ctx -> castBallot(ctx, Party.DEMOCRAT)))
+                        .then(CommandManager.literal("republican").executes(ctx -> castBallot(ctx, Party.REPUBLICAN)))
+                        .then(CommandManager.literal("independent").executes(ctx -> castBallot(ctx, Party.INDEPENDENT)))));
+    }
+
+    private static int castBallot(CommandContext<ServerCommandSource> ctx, Party party) {
+        ServerPlayerEntity player = ctx.getSource().getPlayer();
+        if (player == null) return 0;
+        boolean recorded = PoliticsManager.get(ctx.getSource().getWorld()).castPlayerBallot(player, party);
+        if (!recorded) fail("Your ballot could not be recorded. Check that polls are open and you have not already voted.", ctx);
+        return recorded ? 1 : 0;
     }
 
     private static int runPoliticsElection(CommandContext<ServerCommandSource> ctx) {
         PoliticsManager.get(ctx.getSource().getWorld()).runAdministratorElection();
-        success("Forced local and state elections. Results use the current resident party and conviction data.", ctx);
+        success("Election Day started. Ballots remain open until each state, county, and town reaches its poll-closing time; results will appear as polls close.", ctx);
         return 1;
     }
 
@@ -92,10 +125,88 @@ public class AdminCommand {
         for (PoliticalState state : politics.getStates()) {
             success(state.name + " — recorded actual simulated ballots:", ctx);
             if (state.latestElectionResults.isEmpty()) success("  No state or district ballot records yet.", ctx);
-            state.latestElectionResults.forEach((office, result) -> success("  " + office + ": " + result, ctx));
+            state.latestElectionResults.forEach((office, result) -> {
+                success("  " + office + ": " + result, ctx);
+                int count = state.latestIndividualBallots.getOrDefault(office, Collections.emptyList()).size();
+                success("    Saved individual ballots: " + count, ctx);
+            });
         }
         for (County county : politics.getCounties()) {
-            success(county.name + " County — " + county.latestElectionResults, ctx);
+            int savedCountyBallots = county.latestIndividualBallots.size();
+            success(county.name + " County — " + county.latestElectionResults + " | saved individual ballots: " + savedCountyBallots, ctx);
+        }
+        return 1;
+    }
+
+    private static int setGovernmentTaxRate(CommandContext<ServerCommandSource> ctx) {
+        String scope = StringArgumentType.getString(ctx, "scope").toLowerCase(Locale.ROOT);
+        int id = IntegerArgumentType.getInteger(ctx, "id");
+        float rate = (float) DoubleArgumentType.getDouble(ctx, "rate");
+        PoliticsManager politics = PoliticsManager.get(ctx.getSource().getWorld());
+        if (scope.equals("state")) {
+            PoliticalState state = politics.getStates().stream().filter(s -> s.id == id).findFirst().orElse(null);
+            if (state == null) { fail("Unknown state ID.", ctx); return 0; }
+            state.stateTaxRate = rate; politics.markDirty();
+            success(state.name + " state tax rate set to " + String.format(Locale.ROOT, "%.1f", rate * 100) + "%.", ctx);
+            return 1;
+        }
+        if (scope.equals("county")) {
+            County county = politics.getCounties().stream().filter(c -> c.id == id).findFirst().orElse(null);
+            if (county == null) { fail("Unknown county ID.", ctx); return 0; }
+            if (rate > 0.10f) { fail("County tax rates cannot exceed 10%.", ctx); return 0; }
+            county.countyTaxRate = rate; politics.markDirty();
+            success(county.name + " County tax rate set to " + String.format(Locale.ROOT, "%.1f", rate * 100) + "%.", ctx);
+            return 1;
+        }
+        fail("Scope must be state or county.", ctx); return 0;
+    }
+
+    private static int spendGovernmentBudget(CommandContext<ServerCommandSource> ctx) {
+        String scope = StringArgumentType.getString(ctx, "scope").toLowerCase(Locale.ROOT);
+        String category = StringArgumentType.getString(ctx, "category").toLowerCase(Locale.ROOT);
+        int id = IntegerArgumentType.getInteger(ctx, "id");
+        long amount = IntegerArgumentType.getInteger(ctx, "amount");
+        PoliticsManager politics = PoliticsManager.get(ctx.getSource().getWorld());
+        if (scope.equals("state")) {
+            PoliticalState state = politics.getStates().stream().filter(s -> s.id == id).findFirst().orElse(null);
+            if (state == null) { fail("Unknown state ID.", ctx); return 0; }
+            if (state.treasury < amount) { fail("Insufficient state treasury funds.", ctx); return 0; }
+            switch (category) {
+                case "publicworks" -> state.publicWorksBudget += amount;
+                case "safety" -> state.safetyBudget += amount;
+                case "services" -> state.servicesBudget += amount;
+                default -> { fail("State spending category must be publicworks, safety, or services.", ctx); return 0; }
+            }
+            state.treasury -= amount; state.governmentExpenses += amount; politics.markDirty();
+            success(state.name + " spent " + amount + " from its treasury on " + category + ".", ctx); return 1;
+        }
+        if (scope.equals("county")) {
+            County county = politics.getCounties().stream().filter(c -> c.id == id).findFirst().orElse(null);
+            if (county == null) { fail("Unknown county ID.", ctx); return 0; }
+            if (county.treasury < amount) { fail("Insufficient county treasury funds.", ctx); return 0; }
+            switch (category) {
+                case "publicworks" -> county.publicWorksBudget += amount;
+                case "services" -> county.servicesBudget += amount;
+                default -> { fail("County spending category must be publicworks or services.", ctx); return 0; }
+            }
+            county.treasury -= amount; county.expenses += amount; politics.markDirty();
+            success(county.name + " County spent " + amount + " from its treasury on " + category + ".", ctx); return 1;
+        }
+        fail("Scope must be state or county.", ctx); return 0;
+    }
+
+    private static int showPoliticsBudgets(CommandContext<ServerCommandSource> ctx) {
+        PoliticsManager politics = PoliticsManager.get(ctx.getSource().getWorld());
+        success("Government budgets (simulation currency; cumulative totals):", ctx);
+        for (PoliticalState state : politics.getStates()) {
+            success(state.name + " — treasury " + state.treasury + " | tax revenue " + state.taxRevenue
+                    + " | expenses " + state.governmentExpenses + " | public works " + state.publicWorksBudget
+                    + " | safety " + state.safetyBudget + " | services " + state.servicesBudget, ctx);
+        }
+        for (County county : politics.getCounties()) {
+            success(county.name + " County — treasury " + county.treasury + " | tax revenue " + county.taxRevenue
+                    + " | expenses " + county.expenses + " | public works " + county.publicWorksBudget
+                    + " | services " + county.servicesBudget, ctx);
         }
         return 1;
     }
@@ -187,6 +298,60 @@ public class AdminCommand {
         return ok ? 1 : 0;
     }
 
+    private static int saveCustomBuilding(CommandContext<ServerCommandSource> ctx) {
+        ServerPlayerEntity player = ctx.getSource().getPlayer();
+        if (player == null) return 0;
+        String name = StringArgumentType.getString(ctx, "name");
+        int radius = IntegerArgumentType.getInteger(ctx, "radius");
+        boolean saved = CustomBuildingLibrary.get(ctx.getSource().getWorld()).save(
+                ctx.getSource().getWorld(), name, player.getBlockPos(), radius);
+        if (saved) success("Saved building blueprint '" + name + "' around your position. Use /mca-admin building preview " + name + " and /mca-admin building place " + name + " none.", ctx);
+        else fail("Could not save blueprint. Use a radius from 1–16 and ensure the selected area contains blocks and no more than 32,768 non-air blocks.", ctx);
+        return saved ? 1 : 0;
+    }
+
+    private static int listCustomBuildings(CommandContext<ServerCommandSource> ctx) {
+        Set<String> names = CustomBuildingLibrary.get(ctx.getSource().getWorld()).names();
+        success(names.isEmpty() ? "No saved custom building blueprints." : "Saved custom buildings: " + String.join(", ", names), ctx);
+        return names.size();
+    }
+
+    private static int previewCustomBuilding(CommandContext<ServerCommandSource> ctx) {
+        String name = StringArgumentType.getString(ctx, "name");
+        String preview = CustomBuildingLibrary.get(ctx.getSource().getWorld()).preview(name);
+        if (preview == null) { fail("No saved building named '" + name + "'.", ctx); return 0; }
+        success("Blueprint preview: " + preview + ". Placement origin is your current block position.", ctx);
+        return 1;
+    }
+
+    private static int placeCustomBuilding(CommandContext<ServerCommandSource> ctx) {
+        ServerPlayerEntity player = ctx.getSource().getPlayer();
+        if (player == null) return 0;
+        String name = StringArgumentType.getString(ctx, "name");
+        String rotationName = StringArgumentType.getString(ctx, "rotation").toLowerCase(Locale.ROOT);
+        BlockRotation rotation = switch (rotationName) {
+            case "none", "0" -> BlockRotation.NONE;
+            case "cw90", "90" -> BlockRotation.CLOCKWISE_90;
+            case "180" -> BlockRotation.CLOCKWISE_180;
+            case "ccw90", "270" -> BlockRotation.COUNTERCLOCKWISE_90;
+            default -> null;
+        };
+        if (rotation == null) { fail("Rotation must be none, cw90, 180, or ccw90.", ctx); return 0; }
+        boolean placed = CustomBuildingLibrary.get(ctx.getSource().getWorld()).place(
+                ctx.getSource().getWorld(), name, player.getBlockPos(), rotation);
+        if (placed) success("Placed custom building '" + name + "' at your position, rotation " + rotationName + ".", ctx);
+        else fail("Could not place blueprint. Check its name and saved data.", ctx);
+        return placed ? 1 : 0;
+    }
+
+    private static int deleteCustomBuilding(CommandContext<ServerCommandSource> ctx) {
+        String name = StringArgumentType.getString(ctx, "name");
+        boolean removed = CustomBuildingLibrary.get(ctx.getSource().getWorld()).delete(name);
+        if (removed) success("Deleted custom building blueprint '" + name + "'.", ctx);
+        else fail("No saved building named '" + name + "'.", ctx);
+        return removed ? 1 : 0;
+    }
+
     private static int manageLaw(CommandContext<ServerCommandSource> ctx) {
         String action = StringArgumentType.getString(ctx, "action").toLowerCase(Locale.ROOT);
         int id = IntegerArgumentType.getInteger(ctx, "state");
@@ -201,22 +366,56 @@ public class AdminCommand {
         }
         PoliticalState state = PoliticsManager.get(ctx.getSource().getWorld()).getStates().stream().filter(s -> s.id == id).findFirst().orElse(null);
         if (state == null) { fail("Unknown political state.", ctx); return 0; }
+        PoliticsManager politics = PoliticsManager.get(ctx.getSource().getWorld());
         if (action.equals("propose") && !name.isBlank()) {
-            state.proposedLaws.add(name); PoliticsManager.get(ctx.getSource().getWorld()).markDirty();
-            success("Law proposal recorded for " + state.name + ": " + name, ctx); return 1;
+            state.proposedLaws.add(name); state.billStatus.put(name, "proposed"); politics.markDirty();
+            success("Bill introduced in " + state.name + ": " + name + ". Open debate with /mca-admin law debate " + id + " " + name + "|your argument", ctx); return 1;
         }
-        if (action.equals("pass") && state.proposedLaws.remove(name)) {
-            state.activeLaws.add(name); PoliticsManager.get(ctx.getSource().getWorld()).markDirty();
-            success(state.name + " enacted: " + name, ctx); return 1;
+        if (action.equals("debate") && name.contains("|")) {
+            String[] parts = name.split("\\|", 2);
+            String bill = parts[0].trim(); String statement = parts[1].trim();
+            boolean recorded = politics.recordBillDebate(id, bill, statement);
+            if (recorded) success("Debate contribution recorded for " + bill + ".", ctx);
+            else fail("The bill must exist as a pending proposal. Use: law debate <state> <bill>|<argument>.", ctx);
+            return recorded ? 1 : 0;
+        }
+        if (action.equals("vote") && !name.isBlank()) {
+            String result = politics.holdLegislativeVote(id, name);
+            if (result == null) { fail("No pending bill with that exact name.", ctx); return 0; }
+            success(state.name + " legislative roll call — " + name + ": " + result, ctx); return 1;
+        }
+        if (action.equals("pass") && !name.isBlank()) {
+            String result = politics.holdLegislativeVote(id, name);
+            if (result == null) { fail("No pending bill with that exact name.", ctx); return 0; }
+            success(state.name + " legislative roll call — " + name + ": " + result, ctx); return 1;
+        }
+        if (action.equals("veto") && !name.isBlank()) {
+            boolean vetoed = politics.vetoBill(id, name);
+            if (vetoed) success("Governor " + state.governor.name() + " vetoed " + name + ". Legislature may attempt a two-thirds override.", ctx);
+            else fail("The bill must be enacted and the state must have a governor before it can be vetoed.", ctx);
+            return vetoed ? 1 : 0;
+        }
+        if ((action.equals("override") || action.equals("override-veto")) && !name.isBlank()) {
+            String result = politics.overrideVeto(id, name);
+            if (result == null) { fail("That bill is not currently vetoed.", ctx); return 0; }
+            success(state.name + " veto override roll call — " + name + ": " + result, ctx); return 1;
         }
         if (action.equals("repeal") && state.activeLaws.remove(name)) {
             PoliticsManager.get(ctx.getSource().getWorld()).markDirty(); success(state.name + " repealed: " + name, ctx); return 1;
         }
         if (action.equals("list")) {
             success(state.name + " active laws: " + String.join("; ", state.activeLaws), ctx);
-            success(state.name + " pending proposals: " + String.join("; ", state.proposedLaws), ctx); return 1;
+            success(state.name + " pending proposals: " + String.join("; ", state.proposedLaws), ctx);
+            success(state.name + " vetoed bills: " + String.join("; ", state.vetoedLaws), ctx); return 1;
         }
-        fail("Use law list <state>, propose <state> <name>, pass <state> <exact name>, or repeal <state> <exact name>.", ctx);
+        if (action.equals("status") && !name.isBlank()) {
+            success(name + ": " + state.billStatus.getOrDefault(name, "No recorded legislative action."), ctx);
+            success("Vote: " + state.billVoteRecords.getOrDefault(name, "No roll call recorded."), ctx);
+            success("Individual votes: " + state.billIndividualVotes.getOrDefault(name, "No individual votes recorded."), ctx);
+            success("Debate: " + state.billDebates.getOrDefault(name, "No debate summary recorded."), ctx);
+            return 1;
+        }
+        fail("Use law list <state>, propose <state> <bill>, debate <state> <bill>|<argument>, vote <state> <bill>, veto <state> <bill>, override <state> <bill>, repeal <state> <bill>, or status <state> <bill>.", ctx);
         return 0;
     }
 
@@ -497,13 +696,17 @@ public class AdminCommand {
         sendMessage(player, WHITE + " /mca-admin clearLoadedVillagers " + GOLD + " - Clear all loaded villagers. " + RED + "(IRREVERSIBLE)");
         sendMessage(player, WHITE + " /mca-admin restoreClearedVillagers " + GOLD + " - Restores cleared villagers. ");
 
-        sendMessage(player, WHITE + " /mca-admin election " + GOLD + " - Run local and state elections immediately.");
+        sendMessage(player, WHITE + " /mca-admin election " + GOLD + " - Run local and state elections immediately (bypass poll hours).");
+        sendMessage(player, WHITE + " /mca-admin electionResults " + GOLD + " - Show saved state/county results and turnout.");
         sendMessage(player, WHITE + " /mca-admin redistrict " + GOLD + " - Redraw all districts from current town locations and populations.");
         sendMessage(player, WHITE + " /mca-admin officialsToTown " + GOLD + " - Bring loaded elected officials to your position.");
         sendMessage(player, WHITE + " /mca-admin rally " + GOLD + " - Have the nearest town's mayor/governor hold a rally.");
         sendMessage(player, WHITE + " /mca-admin states " + GOLD + " - List state IDs, governors, district seats, senators, and active law counts.");
         sendMessage(player, WHITE + " /mca-admin gridDistrict state chunkX chunkZ district " + GOLD + " - (Disabled: districts are automatic now.)");
-        sendMessage(player, WHITE + " /mca-admin law list stateId " + GOLD + " - View laws; use propose/pass/repeal with a law name.");
+        sendMessage(player, WHITE + " /mca-admin law propose|debate|vote|veto|override|status stateId bill " + GOLD + " - Full bill workflow and roll calls.");
+        sendMessage(player, WHITE + " /mca-admin tax state|county id rate " + GOLD + " - Set a government tax rate (decimal fraction).");
+        sendMessage(player, WHITE + " /mca-admin budget spend state|county id category amount " + GOLD + " - Spend treasury funds on public services.");
+        sendMessage(player, WHITE + " /mca-admin building save|list|preview|place|delete " + GOLD + " - Manage saved custom building blueprints.");
         sendMessage(player, WHITE + " /mca-admin listVillages " + GOLD + " - Prints a list of all villages.");
         sendMessage(player, WHITE + " /mca-admin removeVillage id" + GOLD + " - Removed a village with given ID.");
 

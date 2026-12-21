@@ -1,7 +1,7 @@
 {
   "color": "ffb89b55",
   "visible": true,
-  "priority": 1,
+  "priority": 10,
   "blocks": {
     "minecraft:bell": 1,
     "minecraft:lectern": 2,

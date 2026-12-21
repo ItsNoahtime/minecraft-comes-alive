@@ -242,10 +242,11 @@ public class StateMapScreen extends ExtendedScreen {
         float margin = Math.abs(lean);
         int neutral = 0x858585;
         int target = lean >= 0 ? 0x1769E0 : 0xD83A3A;
+        // Tilt: under 1%; Lean: 1–5%; Likely: 5–15%; Solid: 15% or more.
         if (margin >= 0.15f) return target;
         if (margin >= 0.05f) return blendPartisan(neutral, target, 0.68f);
         if (margin >= 0.01f) return blendPartisan(neutral, target, 0.42f);
-        if (margin >= 0.001f) return blendPartisan(neutral, target, 0.20f);
+        if (margin > 0.0f) return blendPartisan(neutral, target, 0.20f);
         return neutral;
     }
 

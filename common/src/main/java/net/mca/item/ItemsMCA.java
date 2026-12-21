@@ -66,6 +66,9 @@ public interface ItemsMCA {
     RegistrySupplier<Item> WHISTLE = register("whistle", () -> new WhistleItem(baseProps()));
     RegistrySupplier<Item> BLUEPRINT = register("blueprint", () -> new BlueprintItem(baseProps()));
     RegistrySupplier<Item> COUNTRY_MAP = register("country_map", () -> new CountryMapItem(baseProps().maxCount(1)));
+    RegistrySupplier<Item> ELECTION_BALLOT = register("election_ballot", () -> new ElectionBallotItem(baseProps()));
+    RegistrySupplier<Item> DEMOCRATIC_CAMPAIGN_SIGN = register("democratic_campaign_sign", () -> new TooltippedItem(baseProps()));
+    RegistrySupplier<Item> REPUBLICAN_CAMPAIGN_SIGN = register("republican_campaign_sign", () -> new TooltippedItem(baseProps()));
     RegistrySupplier<Item> BUSINESS_STICK = register("business_stick", () -> new BusinessStickItem(baseProps()));
     RegistrySupplier<Item> FAMILY_TREE = register("family_tree", () -> new FamilyTreeItem(baseProps()));
     RegistrySupplier<Item> VILLAGER_TRACKER = register("villager_tracker", () -> new VillagerTrackerItem(baseProps().maxCount(1)));

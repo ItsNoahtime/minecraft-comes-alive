@@ -89,6 +89,9 @@ public class BlueprintScreen extends ExtendedScreen {
     private int mapCenterX;
     private int mapCenterZ;
     private int mapScreenY;
+    private String customBuildingRotation = "none";
+    private String budgetScope = "state";
+    private String budgetCategory = "publicworks";
 
     private Map<Rank, List<Task>> tasks;
 
@@ -175,7 +178,7 @@ public class BlueprintScreen extends ExtendedScreen {
         int bx = width / 2 - 180;
         int by = height / 2 - 56;
         if (!page.equals("rename") && (!page.equals("empty") && !page.equals("waiting"))) {
-            for (String p : new String[]{"map", "rank", "catalog", "villagers", "politics", "rules", "refresh"}) {
+            for (String p : new String[]{"map", "rank", "catalog", "villagers", "politics", "custom", "rules", "refresh"}) {
                 ButtonWidget widget = new ButtonWidget(bx, by, 80, 20, Text.translatable("gui.blueprint." + p), b -> setPage(p));
                 addDrawableChild(widget);
                 if (page.equals(p)) {
@@ -299,6 +302,98 @@ public class BlueprintScreen extends ExtendedScreen {
             case "politics":
                 // State boundaries are edited from the enchanted Country Map item now.
                 NetworkHandler.sendToServer(new GetGridDistrictsRequest());
+                if (client != null && client.player != null && village != null && village.getPolitics().stateId >= 0) {
+                    addDrawableChild(new ButtonWidget(width / 2 + 92, height / 2 - 66, 110, 18, Text.literal("Budget Report"), b ->
+                            client.player.networkHandler.sendChatCommand("mca-admin budgets")));
+                    addDrawableChild(new ButtonWidget(width / 2 + 92, height / 2 - 88, 110, 18, Text.literal("Budget Controls"), b -> setPage("budget")));
+                    TextFieldWidget billName = addDrawableChild(new TextFieldWidget(textRenderer, width / 2 + 92, height / 2 - 44, 110, 18, Text.literal("Bill name")));
+                    billName.setMaxLength(48);
+                    TextFieldWidget debateText = addDrawableChild(new TextFieldWidget(textRenderer, width / 2 + 92, height / 2 - 22, 110, 18, Text.literal("Debate argument")));
+                    debateText.setMaxLength(80);
+                    int stateId = village.getPolitics().stateId;
+                    addDrawableChild(new ButtonWidget(width / 2 + 92, height / 2, 52, 18, Text.literal("Propose"), b -> {
+                        String bill = billName.getText().trim();
+                        if (!bill.isBlank()) client.player.networkHandler.sendChatCommand("mca-admin law propose " + stateId + " " + bill);
+                    }));
+                    addDrawableChild(new ButtonWidget(width / 2 + 150, height / 2, 52, 18, Text.literal("Debate"), b -> {
+                        String bill = billName.getText().trim(), argument = debateText.getText().trim();
+                        if (!bill.isBlank() && !argument.isBlank()) client.player.networkHandler.sendChatCommand("mca-admin law debate " + stateId + " " + bill + "|" + argument);
+                    }));
+                    addDrawableChild(new ButtonWidget(width / 2 + 92, height / 2 + 22, 52, 18, Text.literal("Vote"), b -> {
+                        String bill = billName.getText().trim();
+                        if (!bill.isBlank()) client.player.networkHandler.sendChatCommand("mca-admin law vote " + stateId + " " + bill);
+                    }));
+                    addDrawableChild(new ButtonWidget(width / 2 + 150, height / 2 + 22, 52, 18, Text.literal("Veto"), b -> {
+                        String bill = billName.getText().trim();
+                        if (!bill.isBlank()) client.player.networkHandler.sendChatCommand("mca-admin law veto " + stateId + " " + bill);
+                    }));
+                    addDrawableChild(new ButtonWidget(width / 2 + 92, height / 2 + 44, 110, 18, Text.literal("Override Veto"), b -> {
+                        String bill = billName.getText().trim();
+                        if (!bill.isBlank()) client.player.networkHandler.sendChatCommand("mca-admin law override " + stateId + " " + bill);
+                    }));
+                    addDrawableChild(new ButtonWidget(width / 2 + 92, height / 2 + 66, 110, 18, Text.literal("List Legislation"), b ->
+                            client.player.networkHandler.sendChatCommand("mca-admin law list " + stateId)));
+                }
+                break;
+            case "budget":
+                TextFieldWidget taxRateField = addDrawableChild(new TextFieldWidget(textRenderer, width / 2 - 40, height / 2 - 48, 80, 20, Text.literal("Tax rate")));
+                taxRateField.setText("0.05");
+                TextFieldWidget spendAmountField = addDrawableChild(new TextFieldWidget(textRenderer, width / 2 - 40, height / 2 - 18, 80, 20, Text.literal("Amount")));
+                spendAmountField.setText("10");
+                addDrawableChild(new ButtonWidget(width / 2 + 48, height / 2 - 48, 110, 20, Text.literal("Scope: " + budgetScope), b -> {
+                    budgetScope = budgetScope.equals("state") ? "county" : "state";
+                    b.setMessage(Text.literal("Scope: " + budgetScope));
+                }));
+                addDrawableChild(new ButtonWidget(width / 2 + 48, height / 2 - 18, 110, 20, Text.literal("Category: " + budgetCategory), b -> {
+                    String[] categories = budgetScope.equals("county") ? new String[]{"publicworks", "services"} : new String[]{"publicworks", "safety", "services"};
+                    int index = 0;
+                    for (int i = 0; i < categories.length; i++) if (categories[i].equals(budgetCategory)) index = i;
+                    budgetCategory = categories[(index + 1) % categories.length];
+                    b.setMessage(Text.literal("Category: " + budgetCategory));
+                }));
+                addDrawableChild(new ButtonWidget(width / 2 - 40, height / 2 + 12, 80, 20, Text.literal("Set Tax"), b -> {
+                    if (client == null || client.player == null || village == null) return;
+                    int id = budgetScope.equals("state") ? village.getPolitics().stateId : village.getPolitics().countyId;
+                    if (id >= 0 && !taxRateField.getText().isBlank()) client.player.networkHandler.sendChatCommand("mca-admin tax " + budgetScope + " " + id + " " + taxRateField.getText());
+                }));
+                addDrawableChild(new ButtonWidget(width / 2 + 48, height / 2 + 12, 110, 20, Text.literal("Spend Treasury"), b -> {
+                    if (client == null || client.player == null || village == null) return;
+                    int id = budgetScope.equals("state") ? village.getPolitics().stateId : village.getPolitics().countyId;
+                    if (id >= 0 && !spendAmountField.getText().isBlank()) client.player.networkHandler.sendChatCommand("mca-admin budget spend " + budgetScope + " " + id + " " + budgetCategory + " " + spendAmountField.getText());
+                }));
+                addDrawableChild(new ButtonWidget(width / 2 - 40, height / 2 + 42, 198, 20, Text.literal("Show Budget Report"), b -> {
+                    if (client != null && client.player != null) client.player.networkHandler.sendChatCommand("mca-admin budgets");
+                }));
+                addDrawableChild(new ButtonWidget(width / 2 - 40, height / 2 + 68, 198, 20, Text.literal("Back to Politics"), b -> setPage("politics")));
+                break;
+            case "custom":
+                TextFieldWidget customName = addDrawableChild(new TextFieldWidget(textRenderer, width / 2 - 60, height / 2 - 48, 150, 20, Text.literal("Blueprint name")));
+                customName.setMaxLength(32);
+                TextFieldWidget customRadius = addDrawableChild(new TextFieldWidget(textRenderer, width / 2 - 60, height / 2 - 20, 50, 20, Text.literal("Radius")));
+                customRadius.setMaxLength(2);
+                customRadius.setText("8");
+                addDrawableChild(new ButtonWidget(width / 2 - 60, height / 2 + 10, 150, 20, Text.literal("Save around me"), b -> {
+                    String name = customName.getText().trim().replaceAll("[^A-Za-z0-9_-]", "_");
+                    int radius;
+                    try { radius = Integer.parseInt(customRadius.getText()); } catch (NumberFormatException ex) { radius = 0; }
+                    if (client != null && client.player != null && !name.isBlank() && radius >= 1 && radius <= 16)
+                        client.player.networkHandler.sendChatCommand("mca-admin building save " + name + " " + radius);
+                }));
+                addDrawableChild(new ButtonWidget(width / 2 + 100, height / 2 - 48, 100, 20, Text.literal("List saved"), b -> {
+                    if (client != null && client.player != null) client.player.networkHandler.sendChatCommand("mca-admin building list");
+                }));
+                addDrawableChild(new ButtonWidget(width / 2 + 100, height / 2 - 20, 100, 20, Text.literal("Preview"), b -> {
+                    String name = customName.getText().trim().replaceAll("[^A-Za-z0-9_-]", "_");
+                    if (client != null && client.player != null && !name.isBlank()) client.player.networkHandler.sendChatCommand("mca-admin building preview " + name);
+                }));
+                addDrawableChild(new ButtonWidget(width / 2 - 60, height / 2 + 38, 150, 20, Text.literal("Rotate: " + customBuildingRotation), b -> {
+                    customBuildingRotation = switch (customBuildingRotation) { case "none" -> "cw90"; case "cw90" -> "180"; case "180" -> "ccw90"; default -> "none"; };
+                    b.setMessage(Text.literal("Rotate: " + customBuildingRotation));
+                }));
+                addDrawableChild(new ButtonWidget(width / 2 + 100, height / 2 + 10, 100, 20, Text.literal("Place here"), b -> {
+                    String name = customName.getText().trim().replaceAll("[^A-Za-z0-9_-]", "_");
+                    if (client != null && client.player != null && !name.isBlank()) client.player.networkHandler.sendChatCommand("mca-admin building place " + name + " " + customBuildingRotation);
+                }));
                 break;
             case "rank":
                 break;

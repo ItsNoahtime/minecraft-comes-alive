@@ -2,17 +2,21 @@ package net.mca.politics;
 
 import net.mca.Config;
 import net.mca.entity.VillagerEntityMCA;
+import net.mca.item.ItemsMCA;
 import net.mca.server.world.data.PlayerSaveData;
 import net.mca.server.world.data.Village;
 import net.mca.server.world.data.VillageManager;
 import net.minecraft.entity.Entity;
+import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtList;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
+import net.minecraft.text.ClickEvent;
 import net.minecraft.util.Formatting;
+import net.minecraft.util.Hand;
 import net.minecraft.util.math.Vec3i;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -60,6 +64,11 @@ public class PoliticsManager extends PersistentState {
     private int lastCountyId = 0;
     /** Set by holdElection and consumed immediately by the office-specific election caller. */
     private String lastElectionBallotSummary = "No ballots recorded.";
+    private List<String> lastElectionIndividualBallots = new ArrayList<>();
+    /** Extra player ballots are applied only to statewide races while that state's election is being counted. */
+    private Map<Party, Integer> additionalElectionVotes = Collections.emptyMap();
+    /** Last election day on which each loaded villager was sent to a polling place or mail-in depot. */
+    private final Map<UUID, Long> voterTripDay = new HashMap<>();
 
     private static final String[] COUNTY_NAMES = {
             "Fox", "Maple", "Granite", "Willow", "Copper", "Raven", "Amber", "Cedar", "Harbor", "Lantern", "Marlow", "Briar",
@@ -96,6 +105,11 @@ public class PoliticsManager extends PersistentState {
             if (samples.length == 16) exploredTerrain.put(entry.getLong("chunk"), samples);
         }
         lastCountyId = nbt.getInt("lastCountyId");
+        NbtCompound trips = nbt.getCompound("voterTripDay");
+        for (String key : trips.getKeys()) {
+            try { voterTripDay.put(UUID.fromString(key), trips.getLong(key)); }
+            catch (IllegalArgumentException ignored) { }
+        }
         NbtList countyList = nbt.getList("counties", NbtElement.COMPOUND_TYPE);
         for (int i = 0; i < countyList.size(); i++) {
             County county = new County(countyList.getCompound(i));
@@ -108,6 +122,9 @@ public class PoliticsManager extends PersistentState {
     public NbtCompound writeNbt(NbtCompound nbt) {
         nbt.putInt("lastStateId", lastStateId);
         nbt.putInt("lastCountyId", lastCountyId);
+        NbtCompound trips = new NbtCompound();
+        voterTripDay.forEach((uuid, day) -> trips.putLong(uuid.toString(), day));
+        nbt.put("voterTripDay", trips);
         long[] explored = new long[exploredChunks.size()];
         int exploredIndex = 0;
         for (long key : exploredChunks) explored[exploredIndex++] = key;
@@ -133,28 +150,231 @@ public class PoliticsManager extends PersistentState {
         return states.values();
     }
 
+    public PoliticalState getState(int id) { return states.get(id); }
+
+    /** Records an actual debate contribution against a pending bill. */
+    public boolean recordBillDebate(int stateId, String bill, String statement) {
+        PoliticalState state = states.get(stateId);
+        if (state == null || bill == null || bill.isBlank() || statement == null || statement.isBlank()) return false;
+        if (!state.proposedLaws.contains(bill)) return false;
+        String old = state.billDebates.getOrDefault(bill, "");
+        String entry = statement.length() > 240 ? statement.substring(0, 240) : statement;
+        state.billDebates.put(bill, old.isBlank() ? entry : old + " | " + entry);
+        state.billStatus.put(bill, "debate");
+        markDirty();
+        return true;
+    }
+
+    /** Runs a member-by-member legislative roll call. Votes are saved by official name and party. */
+    public String holdLegislativeVote(int stateId, String bill) {
+        PoliticalState state = states.get(stateId);
+        if (state == null || !state.proposedLaws.contains(bill)) return null;
+        List<Official> members = legislativeMembers(state);
+        if (members.isEmpty()) return "No seated legislators are available for a roll call.";
+        java.util.Random random = new java.util.Random(Objects.hash(state.id, bill.toLowerCase(Locale.ROOT), world.getTimeOfDay()));
+        int yea = 0, nay = 0;
+        List<String> roll = new ArrayList<>();
+        for (Official member : members) {
+            boolean supports = random.nextDouble() < billSupportChance(member.party(), bill);
+            if (supports) yea++; else nay++;
+            roll.add(member.name() + " (" + member.party().name() + "): " + (supports ? "Yea" : "Nay"));
+        }
+        boolean passed = yea > nay;
+        state.billIndividualVotes.put(bill, String.join("; ", roll));
+        state.billVoteRecords.put(bill, "Yea " + yea + " — Nay " + nay + " — " + members.size() + " legislators voting");
+        state.billStatus.put(bill, passed ? "passed" : "failed");
+        if (passed) {
+            state.proposedLaws.remove(bill);
+            state.activeLaws.add(bill);
+        } else {
+            state.proposedLaws.remove(bill);
+        }
+        markDirty();
+        return state.billVoteRecords.get(bill) + (passed ? "; bill passed." : "; bill failed.");
+    }
+
+    /** The elected governor may veto a bill passed by the legislature. */
+    public boolean vetoBill(int stateId, String bill) {
+        PoliticalState state = states.get(stateId);
+        if (state == null || state.governor == null || !state.activeLaws.remove(bill)) return false;
+        state.vetoedLaws.add(bill);
+        state.billStatus.put(bill, "vetoed by Governor " + state.governor.name());
+        markDirty();
+        return true;
+    }
+
+    /** A veto is overridden only when at least two thirds of the currently seated legislature vote yea. */
+    public String overrideVeto(int stateId, String bill) {
+        PoliticalState state = states.get(stateId);
+        if (state == null || !state.vetoedLaws.contains(bill)) return null;
+        List<Official> members = legislativeMembers(state);
+        if (members.isEmpty()) return "No seated legislators are available for an override vote.";
+        java.util.Random random = new java.util.Random(Objects.hash(state.id, bill.toLowerCase(Locale.ROOT), "override", world.getTimeOfDay()));
+        int yea = 0, nay = 0;
+        List<String> roll = new ArrayList<>();
+        for (Official member : members) {
+            double support = billSupportChance(member.party(), bill);
+            // Veto overrides are harder: legislators must be especially committed to the bill.
+            boolean supports = random.nextDouble() < Math.max(0.05, support - 0.12);
+            if (supports) yea++; else nay++;
+            roll.add(member.name() + " (" + member.party().name() + "): " + (supports ? "Yea" : "Nay"));
+        }
+        int required = (int) Math.ceil(members.size() * (2.0 / 3.0));
+        boolean passed = yea >= required;
+        state.billIndividualVotes.put(bill, "Override roll call — " + String.join("; ", roll));
+        state.billVoteRecords.put(bill, "Override: Yea " + yea + " — Nay " + nay + " — " + required + " required (two-thirds)");
+        state.billStatus.put(bill, passed ? "veto overridden; enacted" : "veto sustained");
+        if (passed) {
+            state.vetoedLaws.remove(bill);
+            state.activeLaws.add(bill);
+        }
+        markDirty();
+        return state.billVoteRecords.get(bill) + (passed ? "; veto overridden and bill enacted." : "; veto sustained.");
+    }
+
+    private List<Official> legislativeMembers(PoliticalState state) {
+        Map<UUID, Official> unique = new LinkedHashMap<>();
+        state.representatives.values().forEach(o -> unique.put(o.id(), o));
+        state.senators.forEach(o -> unique.put(o.id(), o));
+        return new ArrayList<>(unique.values());
+    }
+
+    private double billSupportChance(Party party, String bill) {
+        String normalized = bill.toLowerCase(Locale.ROOT);
+        boolean progressive = normalized.contains("public works") || normalized.contains("infrastructure")
+                || normalized.contains("community safety") || normalized.contains("education") || normalized.contains("services");
+        boolean conservative = normalized.contains("tax cut") || normalized.contains("deregulation")
+                || normalized.contains("business") || normalized.contains("market") || normalized.contains("property rights");
+        if (progressive) return party == Party.DEMOCRAT ? 0.78 : party == Party.REPUBLICAN ? 0.36 : 0.56;
+        if (conservative) return party == Party.REPUBLICAN ? 0.78 : party == Party.DEMOCRAT ? 0.36 : 0.56;
+        return party == Party.INDEPENDENT ? 0.58 : 0.52;
+    }
+
     public Collection<County> getCounties() {
         return counties.values();
     }
 
     /** Administrator-triggered election. Uses the same candidate and voter rules as scheduled elections. */
     public void runAdministratorElection() {
+        // The command starts Election Day; it must never count ballots or replace officials here.
+        // The normal world tick counts each jurisdiction only when its own polls close.
         Map<Integer, Village> active = activeVillages();
         long day = world.getTimeOfDay() / DAY;
-        for (PoliticalState state : states.values()) state.nextElectionDay = day;
-        for (Village village : active.values()) village.getPolitics().nextLocalElectionDay = day;
+        for (PoliticalState state : states.values()) {
+            state.nextElectionDay = day;
+            state.latestElectionResults.clear();
+            state.latestIndividualBallots.clear();
+            state.playerBallots.clear();
+            state.playerBallotDay = day;
+        }
+        for (County county : counties.values()) {
+            county.nextElectionDay = day;
+            county.latestElectionResults = "Election Day is in progress; polls have not closed.";
+            county.latestIndividualBallots.clear();
+        }
+        for (Village village : active.values()) {
+            village.getPolitics().nextLocalElectionDay = day;
+            village.markDirty();
+        }
         claimVillagesByCounty(active);
-        electStates(active, day);
-        electCounties(active, day);
-        electLocals(active, day);
-        refreshDistrictLeans(active);
-        refreshCaches(active);
-        implementStateLaws(active);
-        implementLocalLaws(active);
-        refreshGridPartyControl();
         markDirty();
+        announceAll("politics.event.news", "Election Day has begun! Polls will close throughout the day; results will be reported only as each jurisdiction closes.");
     }
 
+
+    /**
+     * Polls close between 7 PM and 10 PM game-local time. The map's west-to-east span is
+     * divided into four approximate time zones so distant states report at different times.
+     */
+    private long pollCloseTimeForX(int x) {
+        int min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
+        for (PoliticalState candidate : states.values()) {
+            for (long key : candidate.territory) {
+                int chunkX = StateMapData.chunkX(key);
+                min = Math.min(min, chunkX * 16 + 8);
+                max = Math.max(max, chunkX * 16 + 8);
+            }
+        }
+        if (min == Integer.MAX_VALUE || max <= min) return 13_000L;
+        double eastward = Math.max(0.0, Math.min(1.0, (x - min) / (double) (max - min)));
+        return 16_000L - Math.round(eastward * 3_000.0);
+    }
+
+    private long pollCloseTime(PoliticalState state) {
+        if (state.territory.isEmpty()) return 13_000L;
+        long total = 0;
+        for (long key : state.territory) total += (long) StateMapData.chunkX(key) * 16L + 8L;
+        return pollCloseTimeForX((int) (total / state.territory.size()));
+    }
+
+    private long pollCloseTime(County county, Collection<Village> members) {
+        if (members.isEmpty()) return 13_000L;
+        long total = 0;
+        for (Village village : members) total += village.getCenter().getX();
+        return pollCloseTimeForX((int) (total / members.size()));
+    }
+
+    /** Opens the paper ballot menu for the player's current state on election day. */
+    public void openBallot(ServerPlayerEntity player) {
+        long day = world.getTimeOfDay() / DAY;
+        int chunkX = player.getChunkPos().x;
+        int chunkZ = player.getChunkPos().z;
+        Integer stateId = chunkOwner.get(StateMapData.key(chunkX, chunkZ));
+        PoliticalState state = stateId == null ? null : states.get(stateId);
+        if (state == null) {
+            player.sendMessage(Text.literal("There is no registered state election at this location."), false);
+            return;
+        }
+        if (day != state.nextElectionDay || world.getTimeOfDay() % DAY >= pollCloseTime(state)) {
+            player.sendMessage(Text.literal("The polls are not open in " + state.name + ". Election day is every 14 days; polls close between 7 PM and 10 PM local game time."), false);
+            return;
+        }
+        if (state.playerBallotDay != day) {
+            state.playerBallots.clear();
+            state.playerBallotDay = day;
+        }
+        if (state.playerBallots.containsKey(player.getUuid())) {
+            player.sendMessage(Text.literal("Your ballot has already been recorded for this election."), false);
+            return;
+        }
+        player.sendMessage(Text.literal("Election ballot — " + state.name + "\nChoose your party:").formatted(Formatting.GOLD), false);
+        player.sendMessage(ballotChoice("Democratic", "democrat", Formatting.BLUE), false);
+        player.sendMessage(ballotChoice("Republican", "republican", Formatting.RED), false);
+        player.sendMessage(ballotChoice("Independent", "independent", Formatting.GRAY), false);
+        player.sendMessage(Text.literal("Your choice is private and can only be submitted once."), false);
+    }
+
+    private Text ballotChoice(String label, String command, Formatting color) {
+        return Text.literal("[ " + label + " ]").formatted(color).styled(style -> style
+                .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/mca ballot " + command)));
+    }
+
+    /** Records one player ballot. Ballots are persistent and counted in statewide races at poll closing. */
+    public boolean castPlayerBallot(ServerPlayerEntity player, Party party) {
+        long day = world.getTimeOfDay() / DAY;
+        Integer stateId = chunkOwner.get(StateMapData.key(player.getChunkPos().x, player.getChunkPos().z));
+        PoliticalState state = stateId == null ? null : states.get(stateId);
+        if (state == null || day != state.nextElectionDay || world.getTimeOfDay() % DAY >= pollCloseTime(state)) return false;
+        if (state.playerBallotDay != day) {
+            state.playerBallots.clear();
+            state.playerBallotDay = day;
+        }
+        if (state.playerBallots.containsKey(player.getUuid())) return false;
+        state.playerBallots.put(player.getUuid(), party.name());
+        markDirty();
+        player.sendMessage(Text.literal("Your " + party.name().toLowerCase(Locale.ROOT) + " ballot was recorded for " + state.name + "."), false);
+        return true;
+    }
+
+    private Map<Party, Integer> playerBallotCounts(PoliticalState state, long day) {
+        Map<Party, Integer> counts = new EnumMap<>(Party.class);
+        if (state.playerBallotDay != day) return counts;
+        for (String value : state.playerBallots.values()) {
+            try { counts.merge(Party.valueOf(value), 1, Integer::sum); }
+            catch (IllegalArgumentException ignored) { }
+        }
+        return counts;
+    }
 
     private Map<Integer, Village> activeVillages() {
         Map<Integer, Village> active = new HashMap<>();
@@ -473,6 +693,7 @@ public class PoliticsManager extends PersistentState {
             }
         }
 
+        tickElectionDayTraffic(active, day);
         pruneStates(active);
         claimVillagesByTerritory(active);
         claimVillagesByCounty(active);
@@ -481,6 +702,7 @@ public class PoliticsManager extends PersistentState {
         electStates(active, day);
         electCounties(active, day);
         electLocals(active, day);
+        tickGovernmentBudgets(active, day);
         refreshDistrictLeans(active);
         refreshCaches(active);
         implementStateLaws(active);
@@ -503,14 +725,138 @@ public class PoliticsManager extends PersistentState {
         }
     }
 
+    /**
+     * Sends loaded adult residents to their village storage building to cast a paper ballot.
+     * Villages without storage use the state's virtual capitol depot for a mail-in ballot.
+     */
+    private void tickElectionDayTraffic(Map<Integer, Village> active, long day) {
+        if (world.getTime() % 200L != 0L) return;
+        // Campaign placards are visible in villagers' off hands during the final three days before an election.
+        // They are intentionally not removed after election day, so the signs can remain in the world afterward.
+        for (PoliticalState state : states.values()) {
+            if (day < state.nextElectionDay - 3L || day > state.nextElectionDay) continue;
+            for (int villageId : state.villageIds) {
+                Village village = active.get(villageId);
+                if (village == null) continue;
+                Vec3i center = village.getCenter();
+                Box campaignArea = new Box(center.getX() - 256, world.getBottomY(), center.getZ() - 256,
+                        center.getX() + 256, world.getTopY(), center.getZ() + 256);
+                List<VillagerEntityMCA> campaigners = world.getEntitiesByClass(VillagerEntityMCA.class, campaignArea,
+                        entity -> !entity.isBaby() && entity.getResidency().getHomeVillage().orElse(null) == village);
+                for (VillagerEntityMCA villager : campaigners) {
+                    ItemStack held = villager.getOffHandStack();
+                    if (!held.isEmpty() && !held.isOf(ItemsMCA.DEMOCRATIC_CAMPAIGN_SIGN.get())
+                            && !held.isOf(ItemsMCA.REPUBLICAN_CAMPAIGN_SIGN.get())) continue;
+                    ItemStack sign = villager.getPolitics().getParty() == Party.DEMOCRAT
+                            ? new ItemStack(ItemsMCA.DEMOCRATIC_CAMPAIGN_SIGN.get())
+                            : villager.getPolitics().getParty() == Party.REPUBLICAN
+                            ? new ItemStack(ItemsMCA.REPUBLICAN_CAMPAIGN_SIGN.get()) : ItemStack.EMPTY;
+                    if (!sign.isEmpty()) villager.setStackInHand(Hand.OFF_HAND, sign);
+                }
+            }
+        }
+        for (PoliticalState state : states.values()) {
+            if (day != state.nextElectionDay || world.getTimeOfDay() % DAY >= pollCloseTime(state)) continue;
+            List<Village> members = state.villageIds.stream().map(active::get).filter(Objects::nonNull).toList();
+            if (members.isEmpty()) continue;
+            int capitolX = (int) members.stream().mapToInt(v -> v.getCenter().getX()).average().orElse(0);
+            int capitolZ = (int) members.stream().mapToInt(v -> v.getCenter().getZ()).average().orElse(0);
+            int capitolY = world.getTopY(Heightmap.Type.MOTION_BLOCKING, capitolX, capitolZ);
+            BlockPos virtualCapitolDepot = new BlockPos(capitolX, capitolY, capitolZ);
+            BlockPos mailDepot = members.stream()
+                    .flatMap(village -> village.getBuildingsOfType("state_capitol"))
+                    .map(building -> building.getCenter()).findFirst().orElse(virtualCapitolDepot);
+
+            for (Village village : members) {
+                List<BlockPos> pollingPlaces = village.getBuildingsOfType("storage")
+                        .map(building -> building.getCenter()).toList();
+                Vec3i center = village.getCenter();
+                Box searchArea = new Box(center.getX() - 256, world.getBottomY(), center.getZ() - 256,
+                        center.getX() + 256, world.getTopY(), center.getZ() + 256);
+                List<VillagerEntityMCA> residents = world.getEntitiesByClass(VillagerEntityMCA.class, searchArea,
+                        entity -> !entity.isBaby() && entity.getResidency().getHomeVillage().orElse(null) == village);
+                for (VillagerEntityMCA villager : residents) {
+                    if (voterTripDay.getOrDefault(villager.getUuid(), -1L) == day) continue;
+                    villager.setStackInHand(Hand.MAIN_HAND, new ItemStack(ItemsMCA.ELECTION_BALLOT.get()));
+                    BlockPos destination;
+                    if (!pollingPlaces.isEmpty()) {
+                        destination = pollingPlaces.stream().min(Comparator.comparingDouble(pos -> pos.getSquaredDistance(villager.getBlockPos()))).orElseThrow();
+                    } else {
+                        destination = mailDepot;
+                    }
+                    if (villager.squaredDistanceTo(destination.getX() + 0.5, destination.getY(), destination.getZ() + 0.5) <= 4.0) {
+                        // The ballot is delivered only when the resident reaches the polling building or mail-in depot.
+                        voterTripDay.put(villager.getUuid(), day);
+                        villager.getNavigation().stop();
+                    } else {
+                        villager.getNavigation().startMovingTo(destination.getX() + 0.5, destination.getY(), destination.getZ() + 0.5, 0.85);
+                    }
+                }
+            }
+        }
+        voterTripDay.entrySet().removeIf(entry -> entry.getValue() < day - 28L);
+    }
+
+    /**
+     * Collects a transparent, deterministic daily tax estimate and pays recurring government
+     * operating costs. These are simulation units, not Minecraft items or real currency.
+     */
+    private void tickGovernmentBudgets(Map<Integer, Village> active, long day) {
+        if (day < 0) return;
+        for (PoliticalState state : states.values()) {
+            if (state.lastBudgetDay == day) continue;
+            long population = 0L;
+            for (int villageId : state.villageIds) {
+                Village village = active.get(villageId);
+                if (village != null) population += Math.max(0, village.getPopulation());
+            }
+            long revenue = Math.max(0L, Math.round(population * 2.0 * state.stateTaxRate));
+            long operating = Math.max(1L, population / 4L + state.representatives.size() * 8L + state.senators.size() * 12L);
+            long publicWorks = state.activeLaws.contains("Public Works Program") ? Math.max(1L, population / 3L) : 0L;
+            long safety = state.activeLaws.contains("Community Safety Program") ? Math.max(1L, population / 4L) : 0L;
+            state.taxRevenue += revenue;
+            state.treasury = Math.max(0L, state.treasury + revenue - operating - publicWorks - safety);
+            state.governmentExpenses += operating + publicWorks + safety;
+            state.publicWorksBudget += publicWorks;
+            state.safetyBudget += safety;
+            state.servicesBudget += operating;
+            state.lastBudgetDay = day;
+        }
+
+        for (County county : counties.values()) {
+            if (county.lastBudgetDay == day) continue;
+            long population = 0L;
+            for (Village village : active.values()) {
+                Vec3i center = village.getCenter();
+                long chunk = StateMapData.key(Math.floorDiv(center.getX(), 16), Math.floorDiv(center.getZ(), 16));
+                if (countyOwner.getOrDefault(chunk, -1) == county.id) {
+                    population += Math.max(0, village.getPopulation());
+                }
+            }
+            long revenue = Math.max(0L, Math.round(population * 2.0 * county.countyTaxRate));
+            long works = Math.max(1L, population / 5L);
+            long services = Math.max(1L, population / 6L);
+            long expenses = works + services;
+            county.taxRevenue += revenue;
+            county.treasury = Math.max(0L, county.treasury + revenue - expenses);
+            county.expenses += expenses;
+            county.publicWorksBudget += works;
+            county.servicesBudget += services;
+            county.lastBudgetDay = day;
+        }
+    }
+
     private void implementStateLaws(Map<Integer, Village> active) {
         for (PoliticalState state : states.values()) {
-            // A bill needs a majority of the elected legislature, then the governor's signature.
             if (!state.representatives.isEmpty() && !state.proposedLaws.isEmpty()) {
                 for (String bill : new ArrayList<>(state.proposedLaws)) {
+                    // Player-introduced bills stay pending until the player starts a debate and requests a roll call.
+                    String workflowStatus = state.billStatus.getOrDefault(bill, "");
+                    if (workflowStatus.equals("proposed") || workflowStatus.equals("debate")) continue;
                     int yes = 0, no = 0;
                     List<Official> legislators = new ArrayList<>(state.representatives.values());
                     legislators.addAll(state.senators);
+                    StringBuilder rollCall = new StringBuilder();
                     for (Official member : legislators) {
                         boolean supports = switch (bill.toLowerCase(Locale.ROOT)) {
                             case "business licensing" -> member.party() != Party.REPUBLICAN;
@@ -521,26 +867,43 @@ public class PoliticsManager extends PersistentState {
                             default -> member.party() != Party.INDEPENDENT;
                         };
                         if (supports) yes++; else no++;
+                        if (rollCall.length() > 0) rollCall.append("; ");
+                        rollCall.append(member.name()).append(" (").append(member.party().name()).append("): ")
+                                .append(supports ? "Yea" : "Nay");
                     }
                     String vote = "Yea " + yes + " – Nay " + no;
                     state.billVoteRecords.put(bill, vote);
+                    state.billIndividualVotes.put(bill, rollCall.toString());
+                    state.billDebates.put(bill, "The bill was debated by " + legislators.size()
+                            + " sitting legislators. The recorded positions followed each member's party platform; "
+                            + "the roll-call record lists every member's yea or nay vote.");
                     if (yes <= no) {
                         state.billStatus.put(bill, "Failed in legislature (" + vote + ")");
                         state.proposedLaws.remove(bill);
                         state.recentPoliticalEvents.add(0, state.name + ": the legislature rejected " + bill + " (" + vote + ").");
                     } else if (state.governor == null) {
-                        state.billStatus.put(bill, "Passed legislature; awaiting governor");
+                        state.billStatus.put(bill, "Passed legislature; awaiting governor (" + vote + ")");
                     } else {
                         boolean signs = state.governor.party() != Party.INDEPENDENT || world.random.nextInt(4) != 0;
                         if (signs) {
                             state.activeLaws.add(bill);
+                            state.vetoedLaws.remove(bill);
                             state.billStatus.put(bill, "Signed and enacted (" + vote + ")");
                             state.proposedLaws.remove(bill);
                             state.recentPoliticalEvents.add(0, state.name + ": Governor " + state.governor.name() + " signed " + bill + " into law.");
                         } else {
-                            state.billStatus.put(bill, "Vetoed by governor (" + vote + ")");
-                            state.proposedLaws.remove(bill);
-                            state.recentPoliticalEvents.add(0, state.name + ": Governor " + state.governor.name() + " vetoed " + bill + ".");
+                            state.vetoedLaws.add(bill);
+                            if (yes * 3 >= legislators.size() * 2) {
+                                state.activeLaws.add(bill);
+                                state.vetoedLaws.remove(bill);
+                                state.billStatus.put(bill, "Governor veto overridden by two-thirds legislative vote (" + vote + ")");
+                                state.proposedLaws.remove(bill);
+                                state.recentPoliticalEvents.add(0, state.name + ": the legislature overrode Governor " + state.governor.name() + "'s veto of " + bill + ".");
+                            } else {
+                                state.billStatus.put(bill, "Vetoed; override failed (" + vote + ")");
+                                state.proposedLaws.remove(bill);
+                                state.recentPoliticalEvents.add(0, state.name + ": Governor " + state.governor.name() + " vetoed " + bill + "; the override lacked two-thirds support.");
+                            }
                         }
                     }
                 }
@@ -863,10 +1226,12 @@ public class PoliticsManager extends PersistentState {
             Set<UUID> present = voters.stream().map(Voter::id).collect(Collectors.toSet());
             if (county.executive != null && !present.contains(county.executive.id())) {
                 county.executive = null;
+                county.nextElectionDay = Math.min(county.nextElectionDay, day);
             }
-            if (voters.isEmpty() || (county.executive != null && day < county.nextElectionDay)) {
-                continue;
-            }
+            if (voters.isEmpty()) continue;
+            boolean countyElectionDue = day >= county.nextElectionDay;
+            if (!countyElectionDue) continue;
+            if (world.getTimeOfDay() % DAY < pollCloseTime(county, members)) continue;
             Set<UUID> taken = new HashSet<>();
             for (Village village : members) {
                 PoliticalState state = states.get(village.getPolitics().stateId);
@@ -875,13 +1240,14 @@ public class PoliticsManager extends PersistentState {
             }
             Official elected = holdElection(Office.COUNTY_EXECUTIVE, voters, county.executive, taken);
             county.latestElectionResults = lastElectionBallotSummary;
+            county.latestIndividualBallots = new ArrayList<>(lastElectionIndividualBallots);
             if (elected != null) {
                 county.executive = elected;
                 county.latestElectionResults = elected.name() + " won with " + elected.votePercent() + "%; " + lastElectionBallotSummary;
                 county.nextElectionDay = day + Math.max(1, Config.getInstance().politicsElectionIntervalDays);
                 announceAll("politics.event.county_elected", elected.name(),
                         Text.translatable(elected.party().getTranslationKey()), elected.votePercent(), county.name);
-                announceAll("politics.event.news", county.name + " County election results: " + county.latestElectionResults);
+                announceAll("politics.event.news", county.name + " County polls have closed. " + county.latestElectionResults);
             } else {
                 county.nextElectionDay = day + 1;
             }
@@ -1385,10 +1751,11 @@ public class PoliticsManager extends PersistentState {
                 vacancy = !votersByDistrict.get(d).isEmpty() && !state.representatives.containsKey(d);
             }
 
-            if (everyone.isEmpty() || (!vacancy && day < state.nextElectionDay)) {
-                continue;
-            }
+            if (everyone.isEmpty()) continue;
             boolean fullCycle = day >= state.nextElectionDay;
+            if (!vacancy && !fullCycle) continue;
+            // A vacancy is also filled at poll close; scheduled state-wide elections remain open all day.
+            if (world.getTimeOfDay() % DAY < pollCloseTime(state)) continue;
 
             Set<UUID> taken = new HashSet<>();
             counties.values().forEach(c -> {
@@ -1409,6 +1776,7 @@ public class PoliticsManager extends PersistentState {
                 }
                 Official representative = holdElection(Office.REPRESENTATIVE, residents, current, taken);
                 state.latestElectionResults.put("district-" + (district + 1), lastElectionBallotSummary);
+                state.latestIndividualBallots.put("district-" + (district + 1), new ArrayList<>(lastElectionIndividualBallots));
                 if (representative != null) {
                     state.representatives.put(district, representative);
                     taken.add(representative.id());
@@ -1421,8 +1789,11 @@ public class PoliticsManager extends PersistentState {
 
             // the governor, elected by the whole state
             if (fullCycle || state.governor == null) {
+                additionalElectionVotes = fullCycle ? playerBallotCounts(state, day) : Collections.emptyMap();
                 Official governor = holdElection(Office.GOVERNOR, everyone, state.governor, taken);
+                additionalElectionVotes = Collections.emptyMap();
                 state.latestElectionResults.put("governor", lastElectionBallotSummary);
+                state.latestIndividualBallots.put("governor", new ArrayList<>(lastElectionIndividualBallots));
                 if (governor != null) {
                     announceState(state, "politics.event.governor_elected", governor, state.name);
                     state.governor = governor;
@@ -1439,8 +1810,11 @@ public class PoliticsManager extends PersistentState {
                     taken.add(incumbent.id());
                     continue;
                 }
+                additionalElectionVotes = fullCycle ? playerBallotCounts(state, day) : Collections.emptyMap();
                 Official senator = holdElection(Office.SENATOR, everyone, incumbent, taken);
+                additionalElectionVotes = Collections.emptyMap();
                 state.latestElectionResults.put("senator-" + (seat + 1), lastElectionBallotSummary);
+                state.latestIndividualBallots.put("senator-" + (seat + 1), new ArrayList<>(lastElectionIndividualBallots));
                 if (senator != null) {
                     state.districtSenators.put(seat, senator);
                     taken.add(senator.id());
@@ -1454,6 +1828,8 @@ public class PoliticsManager extends PersistentState {
 
             if (fullCycle) {
                 state.nextElectionDay = day + Math.max(1, Config.getInstance().politicsElectionIntervalDays);
+                state.playerBallots.clear();
+                state.playerBallotDay = -1L;
                 announceElectionNight(state);
             }
         }
@@ -1470,11 +1846,13 @@ public class PoliticsManager extends PersistentState {
             Set<UUID> present = voters.stream().map(Voter::id).collect(Collectors.toSet());
             if (p.local != null && !present.contains(p.local.id())) {
                 p.local = null;
+                p.nextLocalElectionDay = Math.min(p.nextLocalElectionDay, day);
             }
 
-            if (voters.isEmpty() || (p.local != null && day < p.nextLocalElectionDay)) {
-                continue;
-            }
+            if (voters.isEmpty()) continue;
+            boolean localElectionDue = day >= p.nextLocalElectionDay;
+            if (!localElectionDue) continue;
+            if (world.getTimeOfDay() % DAY < pollCloseTimeForX(village.getCenter().getX())) continue;
 
             Set<UUID> taken = new HashSet<>();
             PoliticalState state = states.get(p.stateId);
@@ -1544,12 +1922,14 @@ public class PoliticsManager extends PersistentState {
         candidates.keySet().forEach(p -> votes.put(p, 0));
         List<Party> running = new ArrayList<>(candidates.keySet());
 
+        List<String> individualBallots = new ArrayList<>();
         for (Voter voter : voters) {
+            // Not every eligible resident votes. Conviction modestly increases participation, producing a real turnout rate.
+            float participation = 0.52f + 0.0035f * voter.politics().conviction();
+            if (random.nextFloat() >= participation) continue;
             Party own = voter.politics().party();
             float loyalty = 0.55f + 0.44f * voter.politics().conviction() / 100.0f;
-            if (own == Party.INDEPENDENT) {
-                loyalty = 0.12f;
-            }
+            if (own == Party.INDEPENDENT) loyalty = 0.12f;
 
             Party choice;
             if (candidates.containsKey(own) && random.nextFloat() < loyalty) {
@@ -1561,18 +1941,29 @@ public class PoliticsManager extends PersistentState {
                 choice = running.get(random.nextInt(running.size()));
             }
             votes.merge(choice, 1, Integer::sum);
+            individualBallots.add(voter.id() + "=" + choice.name());
         }
 
-        // winner, ties are broken at random
+        // Human player ballots are additional valid ballots, counted only when a statewide race closes.
+        additionalElectionVotes.forEach((party, count) -> {
+            if (candidates.containsKey(party) && count > 0) {
+                votes.merge(party, count, Integer::sum);
+                for (int i = 0; i < count; i++) individualBallots.add("PLAYER=" + party.name());
+            }
+        });
+
+        // Winner, ties are broken at random.
         int best = votes.values().stream().mapToInt(i -> i).max().orElse(0);
         List<Party> winners = votes.entrySet().stream().filter(e -> e.getValue() == best).map(Map.Entry::getKey).toList();
         Party winner = winners.get(random.nextInt(winners.size()));
         int countedVotes = votes.values().stream().mapToInt(i -> i).sum();
-        int totalVotes = Math.max(1, countedVotes);
+        int eligible = voters.size() + additionalElectionVotes.values().stream().mapToInt(Integer::intValue).sum();
+        double turnout = eligible == 0 ? 0.0 : 100.0 * countedVotes / eligible;
+        lastElectionIndividualBallots = new ArrayList<>(individualBallots);
         lastElectionBallotSummary = "D " + votes.getOrDefault(Party.DEMOCRAT, 0)
                 + " / R " + votes.getOrDefault(Party.REPUBLICAN, 0)
                 + " / I " + votes.getOrDefault(Party.INDEPENDENT, 0)
-                + " (" + countedVotes + " ballots counted from " + voters.size() + " eligible adults)";
+                + " (" + countedVotes + "/" + eligible + " ballots; " + String.format(Locale.ROOT, "%.1f", turnout) + "% turnout)";
 
         Voter person = candidates.get(winner);
         return new Official(person.id(), person.name(), winner, office, Math.round(100.0f * best / totalVotes));
