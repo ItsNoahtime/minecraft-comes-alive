@@ -144,7 +144,10 @@ public final class CustomBuildingLibrary extends PersistentState {
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static BlockState applyProperty(BlockState state, Property property, String value) {
         Optional parsed = property.parse(value);
-        return parsed.map(v -> state.with(property, (Comparable) v)).orElse(state);
+        if (parsed.isPresent()) {
+            return state.with(property, (Comparable) parsed.get());
+        }
+        return state;
     }
 
     private record PendingBlock(BlockPos pos, BlockState state, NbtCompound blockEntityNbt) { }

@@ -1966,7 +1966,7 @@ public class PoliticsManager extends PersistentState {
                 + " (" + countedVotes + "/" + eligible + " ballots; " + String.format(Locale.ROOT, "%.1f", turnout) + "% turnout)";
 
         Voter person = candidates.get(winner);
-        return new Official(person.id(), person.name(), winner, office, Math.round(100.0f * best / totalVotes));
+        return new Official(person.id(), person.name(), winner, office, Math.round(100.0f * best / Math.max(1, countedVotes)));
     }
 
     private int getOfficialApproval(UUID id) {
