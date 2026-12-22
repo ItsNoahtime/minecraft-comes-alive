@@ -1,6 +1,9 @@
 package net.mca.server.world.settlement;
 
 import net.mca.entity.VillagerFactory;
+import net.mca.server.world.data.VillageManager;
+import net.minecraft.block.enums.DoorHinge;
+import net.minecraft.block.enums.DoubleBlockHalf;
 import net.minecraft.block.*;
 import net.minecraft.block.entity.SignBlockEntity;
 import net.minecraft.entity.SpawnReason;
@@ -129,11 +132,22 @@ final class Districts {
                 else if (side || face || back) {
                     boolean window = h >= 2 && h <= 3 && (face || side) && dx % 4 != 0 && d % 4 != 0;
                     block = (side || back) && (face || back) ? t.trim : window ? t.glass : h == 5 && face ? Blocks.BLACK_CONCRETE : t.wall;
-                    if (face && h <= 3 && Math.abs(dx - WIDTH / 2) <= 1) block = Blocks.AIR;
+                    if (face && h <= 3 && (dx == 7 || dx == 8)) block = Blocks.AIR;
                 }
                 SettlementGenerator.set(world, new BlockPos(x0 + dx, y + h, z), block.getDefaultState());
             }
         }
+        GridCity.sidewalk(world, x0, y, z0, WIDTH, DEPTH);
+        for (int dx = 7; dx <= 8; dx++) {
+            BlockState door = Blocks.DARK_OAK_DOOR.getDefaultState()
+                    .with(DoorBlock.FACING, north ? Direction.SOUTH : Direction.NORTH)
+                    .with(DoorBlock.HINGE, (dx == 7) == north ? DoorHinge.RIGHT : DoorHinge.LEFT);
+            put(world, x0, y, z0, north, dx, 1, 0, door.with(DoorBlock.HALF, DoubleBlockHalf.LOWER));
+            put(world, x0, y, z0, north, dx, 2, 0, door.with(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+        }
+        // With the barrel, a chest and a sign register the restaurant as a commercial building.
+        put(world, x0, y, z0, north, 6, 1, DEPTH - 2, Blocks.CHEST.getDefaultState());
+        put(world, x0, y, z0, north, 10, 1, DEPTH - 2, Blocks.OAK_SIGN.getDefaultState());
         BlockState chairFacing = Blocks.SPRUCE_STAIRS.getDefaultState();
         for (int dx : new int[]{3, 13}) for (int d = 2; d <= 6; d += 4) {
             put(world, x0, y, z0, north, dx, 1, d, Blocks.OAK_FENCE.getDefaultState());
@@ -151,6 +165,7 @@ final class Districts {
         for (int dx = 4; dx <= 12; dx += 4) put(world, x0, y, z0, north, dx, 5, 5, Blocks.LANTERN.getDefaultState().with(Properties.HANGING, true));
         for (int dx = 2; dx < WIDTH - 2; dx += 3) put(world, x0, y, z0, north, dx, 7, 0, t.feature.getDefaultState());
         sign(world, new BlockPos(x0 + WIDTH / 2, y + 5, north ? z0 - 1 : z0 + DEPTH), front, NAMES[index % NAMES.length], t.color);
+        VillageManager.get(world).reportBuilding(new BlockPos(x0 + 8, y + 1, north ? z0 + 4 : z0 + DEPTH - 5));
         VillagerFactory.newVillager(world).withPosition(new BlockPos(x0 + 8, y + 1, north ? z0 + DEPTH - 3 : z0 + 2))
                 .withAge(0).spawn(SpawnReason.STRUCTURE);
     }

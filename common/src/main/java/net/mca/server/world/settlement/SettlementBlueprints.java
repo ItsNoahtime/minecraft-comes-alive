@@ -443,10 +443,11 @@ public final class SettlementBlueprints {
             case "parking_lot" -> {
                 b = new Design(type, 19, 13);
                 b.outdoor = true;
-                b.fill(0, 0, 0, 18, 0, 12, "gray_concrete");
-                for (int x = 0; x <= 18; x += 3) { b.fill(x, 0, 0, x, 0, 3, "white_concrete"); b.fill(x, 0, 9, x, 0, 12, "white_concrete"); }
-                for (int x = 1; x <= 17; x += 3) b.fill(x, 1, 0, x + 1, 1, 0, "smooth_stone_slab");
-                car(b, 1, 1, "red"); car(b, 7, 1, "blue"); car(b, 13, 1, "white"); car(b, 4, 9, "black"); car(b, 16, 9, "yellow");
+                b.fill(0, 0, 0, 18, 0, 12, "stone_slab");
+                for (int x = 0; x <= 18; x += 3) {
+                    b.fill(x, 0, 0, x, 0, 3, "smooth_quartz_slab");
+                    b.fill(x, 0, 9, x, 0, 12, "smooth_quartz_slab");
+                }
                 for (int x : new int[]{0, 18}) { b.fill(x, 1, 6, x, 4, 6, "iron_bars"); b.set(x, 5, 6, "lantern"); }
             }
             case "graveyard" -> {

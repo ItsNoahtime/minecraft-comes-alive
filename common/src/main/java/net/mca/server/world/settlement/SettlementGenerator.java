@@ -521,14 +521,6 @@ public final class SettlementGenerator {
             set(world, pos, Blocks.GRAY_CONCRETE.getDefaultState());
             fillBelow(world, pos.getX(), pos.getZ(), lot.floorY, Blocks.DIRT.getDefaultState());
         }
-        Block[] paints = {Blocks.RED_CONCRETE, Blocks.BLUE_CONCRETE, Blocks.WHITE_CONCRETE, Blocks.BLACK_CONCRETE, Blocks.LIME_CONCRETE};
-        Block paint = paints[Math.floorMod(lot.x0 * 31 + lot.z0, paints.length)];
-        for (int k = -3; k <= -1; k++) for (int dx = design.width + 1; dx <= design.width + 2; dx++) {
-            set(world, front(lot, dx, k).up(), (k == -2 ? paint : Blocks.BLACK_CONCRETE).getDefaultState());
-        }
-        for (int dx = design.width + 1; dx <= design.width + 2; dx++) {
-            set(world, front(lot, dx, -2).up(2), Blocks.LIGHT_BLUE_STAINED_GLASS.getDefaultState());
-        }
         // Front fence with gaps for the path and driveway, mailbox and a garden tree.
         for (int dx = -1; dx < design.width; dx++) {
             if (Math.abs(dx - door) > 1) set(world, front(lot, dx, lot.setback + 1).up(), Blocks.OAK_FENCE.getDefaultState());

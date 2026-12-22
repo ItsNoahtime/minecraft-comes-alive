@@ -66,8 +66,8 @@ public class AdminCommand {
                             ServerPlayerEntity p = ctx.getSource().getPlayer();
                             if (p == null) return 0;
                             int n = net.mca.server.world.settlement.SettlementGenerator.generateMegatropolis(
-                                    ctx.getSource().getWorld(), p.getBlockPos().add(16, 0, -140));
-                            if (n == 0) fail("The land east of you is too hilly, too wet or already built on. Try open flat land.", ctx);
+                                    ctx.getSource().getWorld(), p.getBlockPos().add(40, 0, -172));
+                            if (n == 0) fail("The area to the east is already built on or is almost all water.", ctx);
                             else success("Building a megatropolis of " + n + " towers and 18 restaurants to the east. Signs: "
                                     + (net.mca.server.world.settlement.SettlementGenerator.neonSigns() ? "NeonCraft letters." : "vanilla (no NeonCraft letters found)."), ctx);
                             return n;
@@ -170,7 +170,7 @@ public class AdminCommand {
         int buildings = suburb ? SettlementGenerator.generateSuburb(world, corner)
                 : VillageDevelopmentManager.spawnTestSettlement(world, corner, city);
         if (buildings == 0) {
-            fail("Could not fit a " + (suburb ? "suburb" : city ? "city" : "town") + " there. Too much of the area is water, cliffs or existing builds. Turn or move and try again.", ctx);
+            fail("Could not fit a " + (suburb ? "suburb" : city ? "city" : "town") + " there. The area is mostly water or already built on. Turn or move and try again.", ctx);
             return 0;
         }
         success("Building a " + (suburb ? "suburb" : city ? "city" : "town") + " with " + buildings + " buildings ahead of you. It will appear over the next few seconds.", ctx);
