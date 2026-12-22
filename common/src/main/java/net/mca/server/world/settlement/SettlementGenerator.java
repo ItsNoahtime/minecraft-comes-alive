@@ -70,7 +70,8 @@ public final class SettlementGenerator {
 
     /** Approximate footprint {width, depth}, used to put a commanded settlement in front of the player. */
     public static int[] footprint(boolean city) {
-        return city ? new int[]{240, 5 * STREET_SPACING + 60} : new int[]{180, 3 * STREET_SPACING + 60};
+        GridCity.Layout layout = city ? GridCity.CITY : GridCity.TOWN;
+        return new int[]{layout.width(), layout.depth()};
     }
 
     /**
@@ -81,7 +82,20 @@ public final class SettlementGenerator {
         Random random = new Random(world.getSeed() ^ corner.asLong());
         List<String> list = city ? cityList(random) : townList(random);
         int blight = city || random.nextBoolean() ? 1 : 0; // 1: the far street is run down
-        return start(world, corner, list, city, false, blight, city ? 240 : 180, city ? 5 : 3, city ? 8 : 4);
+        return GridCity.settlement(world, corner, list, city ? GridCity.CITY : GridCity.TOWN, false, blight, city ? 8 : 4);
+    }
+
+    /** Skyscraper district on a flat grid. Returns the number of towers, or 0 if the ground cannot be used. */
+    public static int generateMegatropolis(ServerWorld world, BlockPos corner) {
+        return GridCity.megatropolis(world, corner);
+    }
+
+    public static boolean neonSigns() {
+        return Districts.neonAvailable();
+    }
+
+    static Deque<Runnable> queue(ServerWorld world) {
+        return JOBS.computeIfAbsent(world, w -> new ArrayDeque<>());
     }
 
     /** A residential neighbourhood: houses with yards and driveways, plus a school and corner shops. */
@@ -91,7 +105,7 @@ public final class SettlementGenerator {
         for (int i = 0; i < 22; i++) list.add(i % 4 == 3 ? "big_house" : "house");
         list.addAll(List.of("school", "bakery", "commercial_space", "chapel", "parking_lot"));
         Collections.shuffle(list, random);
-        return start(world, corner, list, false, true, 0, 180, 3, 6);
+        return GridCity.settlement(world, corner, list, GridCity.SUBURB, true, 0, 6);
     }
 
     /** A wholly run-down neighbourhood. */
@@ -103,7 +117,7 @@ public final class SettlementGenerator {
             list.add("house");
         }
         Collections.shuffle(list, random);
-        return start(world, corner, list, false, false, 2, 120, 2, 4);
+        return GridCity.settlement(world, corner, list, GridCity.RUNDOWN, false, 2, 4);
     }
 
     /** Adds a short street with the given buildings; used when an existing village grows. */
@@ -305,10 +319,10 @@ public final class SettlementGenerator {
         return true;
     }
 
-    private record Ground(int y, boolean water, boolean built) {}
+    record Ground(int y, boolean water, boolean built) {}
 
     /** Finds the real ground of a column, looking through trees and plants. Loads the chunk if necessary. */
-    private static Ground ground(ServerWorld world, int x, int z) {
+    static Ground ground(ServerWorld world, int x, int z) {
         world.getChunk(x >> 4, z >> 4);
         int top = world.getTopY(Heightmap.Type.WORLD_SURFACE, x, z) - 1;
         BlockPos.Mutable pos = new BlockPos.Mutable();
@@ -345,11 +359,11 @@ public final class SettlementGenerator {
 
     // ---------------------------------------------------------------- placement
 
-    private static void set(ServerWorld world, BlockPos pos, BlockState state) {
+    static void set(ServerWorld world, BlockPos pos, BlockState state) {
         world.setBlockState(pos, state, FLAGS);
     }
 
-    private static void clearAbove(ServerWorld world, int x, int z, int floor, int minimumHeight) {
+    static void clearAbove(ServerWorld world, int x, int z, int floor, int minimumHeight) {
         int top = Math.max(world.getTopY(Heightmap.Type.WORLD_SURFACE, x, z), floor + minimumHeight);
         for (int y = Math.min(top, world.getTopY() - 1); y > floor; y--) {
             BlockPos pos = new BlockPos(x, y, z);
@@ -357,7 +371,7 @@ public final class SettlementGenerator {
         }
     }
 
-    private static void fillBelow(ServerWorld world, int x, int z, int floor, BlockState filling) {
+    static void fillBelow(ServerWorld world, int x, int z, int floor, BlockState filling) {
         for (int y = floor - 1; y > Math.max(world.getBottomY(), floor - 24); y--) {
             BlockPos pos = new BlockPos(x, y, z);
             if (!isSoft(world.getBlockState(pos))) break;
@@ -392,7 +406,7 @@ public final class SettlementGenerator {
         }
     }
 
-    private static void build(ServerWorld world, Lot lot) {
+    static void build(ServerWorld world, Lot lot) {
         prepare(world, lot);
         placeCells(world, lot, 0, Integer.MAX_VALUE);
         finish(world, lot);
@@ -557,7 +571,7 @@ public final class SettlementGenerator {
         return property.parse(value).map(v -> state.with(property, v)).orElse(state);
     }
 
-    private static void register(ServerWorld world, Lot lot) {
+    static void register(ServerWorld world, Lot lot) {
         if (lot.abandoned) {
             CrewManager.get(world).addAbandoned(lot);
             return;
@@ -571,7 +585,7 @@ public final class SettlementGenerator {
         }
     }
 
-    private static void populate(ServerWorld world, Lot lot) {
+    static void populate(ServerWorld world, Lot lot) {
         if (lot.abandoned) return;
         int count = switch (lot.design.type) {
             case "big_house", "apartment" -> 4;

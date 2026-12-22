@@ -62,6 +62,16 @@ public class AdminCommand {
                         .then(CommandManager.literal("town").executes(ctx -> spawnTestSettlement(ctx, false)))
                         .then(CommandManager.literal("city").executes(ctx -> spawnTestSettlement(ctx, true)))
                         .then(CommandManager.literal("suburb").executes(ctx -> spawnTestSettlement(ctx, false, true)))
+                        .then(CommandManager.literal("megatropolis").executes(ctx -> {
+                            ServerPlayerEntity p = ctx.getSource().getPlayer();
+                            if (p == null) return 0;
+                            int n = net.mca.server.world.settlement.SettlementGenerator.generateMegatropolis(
+                                    ctx.getSource().getWorld(), p.getBlockPos().add(16, 0, -140));
+                            if (n == 0) fail("The land east of you is too hilly, too wet or already built on. Try open flat land.", ctx);
+                            else success("Building a megatropolis of " + n + " towers and 18 restaurants to the east. Signs: "
+                                    + (net.mca.server.world.settlement.SettlementGenerator.neonSigns() ? "NeonCraft letters." : "vanilla (no NeonCraft letters found)."), ctx);
+                            return n;
+                        }))
                         .then(CommandManager.literal("rundown").executes(ctx -> {
                             ServerPlayerEntity p = ctx.getSource().getPlayer();
                             if (p == null) return 0;

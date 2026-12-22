@@ -238,7 +238,9 @@ public class StateMapScreen extends ExtendedScreen {
     }
 
     /** Election-style tilt/lean/likely/solid shade, Democrat-positive. */
-    private int partisanColor(float lean) {
+    private int partisanColor(StateMapData.StateInfo info) {
+        if (info.leanLabel.startsWith("I+")) return 0xD9A520; // independents lead
+        float lean = info.lean;
         float margin = Math.abs(lean);
         int neutral = 0x858585;
         int target = lean >= 0 ? 0x1769E0 : 0xD83A3A;
@@ -376,9 +378,8 @@ public class StateMapScreen extends ExtendedScreen {
                     context.fill(x0, y0, x1, y1, 0xff111318);
                 }
                 if (info != null) {
-                    context.fill(x0, y0, x1, y1, ((loaded[i][j] ? 0x78 : 0x48) << 24) | info.color);
-                    int leanColor = partisanColor(info.lean);
-                    context.fill(x0, y0, x1, y1, 0x52000000 | leanColor);
+                    // Colored only by partisan lean, never by the state's palette color.
+                    context.fill(x0, y0, x1, y1, ((loaded[i][j] ? 0xD0 : 0xB8) << 24) | partisanColor(info));
                 }
                 if (cell >= 5 && loaded[i][j]) {
                     context.fill(x0, y0, x1, y0 + 1, 0x18ffffff);
@@ -408,7 +409,7 @@ public class StateMapScreen extends ExtendedScreen {
             int sx = mapX + (int) (c[0] / c[2] * cell);
             int sy = mapY + (int) (c[1] / c[2] * cell);
             context.drawCenteredTextWithShadow(textRenderer, Text.literal(info.name), sx, sy - 4, 0xffffffff);
-            if (cell >= 12) context.drawCenteredTextWithShadow(textRenderer, Text.literal(info.leanLabel), sx, sy + 7, 0xffe6e6e6);
+            context.drawCenteredTextWithShadow(textRenderer, Text.literal(info.leanLabel), sx, sy + 7, 0xffe6e6e6);
         }
 
         // Always-visible election results panel: election outcomes remain available on the map
@@ -437,6 +438,19 @@ public class StateMapScreen extends ExtendedScreen {
                             panelX + 5, panelY + 17 + visibleLines * lineHeight, 0xffaaaaaa);
                 }
             }
+        }
+
+        // color key along the bottom of the map
+        int[] key = {0x1769E0, blendPartisan(0x858585, 0x1769E0, 0.42f), 0x858585, blendPartisan(0x858585, 0xD83A3A, 0.42f), 0xD83A3A, 0xD9A520};
+        String[] names = {"Solid D", "Lean D", "Even/none", "Lean R", "Solid R", "Ind."};
+        int keyX = mapX + 4;
+        int keyY = mapY + mapSize - 12;
+        for (int i = 0; i < key.length; i++) {
+            int keyWidth = textRenderer.getWidth(names[i]) + 14;
+            context.fill(keyX, keyY - 2, keyX + keyWidth, keyY + 10, 0xd9101218);
+            context.fill(keyX + 2, keyY, keyX + 9, keyY + 7, 0xff000000 | key[i]);
+            context.drawTextWithShadow(textRenderer, Text.literal(names[i]), keyX + 11, keyY, 0xffffffff);
+            keyX += keyWidth + 2;
         }
 
         // towns
@@ -501,7 +515,7 @@ public class StateMapScreen extends ExtendedScreen {
         }
         if (selected != null) {
             int px = mapX + mapSize + 8;
-            context.fill(px, 24 + 22 * 2 + 1, px + 8, 24 + 22 * 2 + 9, 0xff000000 | selected.color);
+            context.fill(px, 24 + 22 * 2 + 1, px + 8, 24 + 22 * 2 + 9, 0xff000000 | partisanColor(selected));
         }
 
         super.render(context, mouseX, mouseY, delta);
